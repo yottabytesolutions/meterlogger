@@ -283,7 +283,7 @@ func queryEnvoy(ctx context.Context, url string, token string, logger *slog.Logg
 
 	response, err := httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to send request: %w", err)
+		return nil, fmt.Errorf("%w: failed to send request: %w", domain.ErrDeviceUnavailable, err)
 	}
 	defer func() {
 		if closeErr := response.Body.Close(); closeErr != nil {
@@ -293,9 +293,12 @@ func queryEnvoy(ctx context.Context, url string, token string, logger *slog.Logg
 
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read response body: %w", err)
+		return nil, fmt.Errorf("%w: failed to read response body: %w", domain.ErrDeviceUnavailable, err)
 	}
 
+	if response.StatusCode >= http.StatusInternalServerError {
+		return nil, fmt.Errorf("%w: status %s", domain.ErrDeviceUnavailable, response.Status)
+	}
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("unexpected status code. got=%d, want=%d", response.StatusCode, http.StatusOK)
 	}

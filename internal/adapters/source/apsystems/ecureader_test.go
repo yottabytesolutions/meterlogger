@@ -3,7 +3,6 @@ package apsystems
 import (
 	"context"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -52,7 +51,7 @@ func serveECU(t *testing.T, pages map[string]string) *ECUReader {
 		_, _ = io.WriteString(w, page)
 	}))
 	t.Cleanup(server.Close)
-	return NewECUReader(server.URL+"/", slog.New(slog.DiscardHandler))
+	return NewECUReader(server.URL + "/")
 }
 
 func TestReadSolarData(t *testing.T) {

@@ -3,6 +3,7 @@ package enphase
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -593,6 +594,25 @@ func TestQueryEnvoy_UnexpectedStatusCode(t *testing.T) {
 	_, err := queryEnvoy(context.Background(), server.URL+"/test", "fake-token", testLogger())
 	if err == nil {
 		t.Error("queryEnvoy() should return error for non-200 status")
+	}
+}
+
+func TestQueryEnvoy_ClassifiesUnavailability(t *testing.T) {
+	for code, unavailable := range map[int]bool{
+		http.StatusBadGateway:         true,
+		http.StatusServiceUnavailable: true,
+		http.StatusUnauthorized:       false,
+	} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(code)
+			}))
+			defer server.Close()
+			_, err := queryEnvoy(t.Context(), server.URL, "token", testLogger())
+			if err == nil || errors.Is(err, domain.ErrDeviceUnavailable) != unavailable {
+				t.Errorf("error = %v, want unavailable = %v", err, unavailable)
+			}
+		})
 	}
 }
 

@@ -18,6 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   columns, MQTT topics and MQTT payloads are unchanged.
 
 ### Fixed
+- Solar polling no longer terminates the process when the gateway drops connections, sends
+  incomplete responses or answers with a 5xx status, for example while it restarts.
 - Inverter rows of a failed store are retried on the next poll instead of being lost. With
   several sinks enabled, sinks that did store them can receive the same rows again.
 

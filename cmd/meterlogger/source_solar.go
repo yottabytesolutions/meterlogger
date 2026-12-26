@@ -55,7 +55,7 @@ func newSolarReader(gateway string, l *slog.Logger) (domain.SolarReader, error) 
 			Serial:   cfg.Enphase.Serial,
 		}, l), nil
 	case config.SolarAPsystems:
-		return apsystems.NewECUReader(cfg.APsystems.ECUURL, l), nil
+		return apsystems.NewECUReader(cfg.APsystems.ECUURL), nil
 	}
 	return nil, fmt.Errorf("no reader for solar gateway %q", gateway)
 }

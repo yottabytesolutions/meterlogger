@@ -452,6 +452,8 @@ Models without this web interface are not supported.
 - The ECU does not report DC values, energy counters, peak power, reactive power or signal strength
   per inverter. Those columns stay zero, and MQTT discovery does not announce sensors for them.
 - Channels without a report are skipped. After dark the table is empty, so no inverter rows are written.
+- While the ECU is unreachable or restarting (connection errors, timeouts, 5xx responses), polling continues.
+  A page that cannot be parsed counts as a permanent failure: the process exits after 5 in a row.
 
 ---
 
