@@ -22,7 +22,6 @@ const (
 	labelTimeZone = "Current Time Zone"
 )
 
-// Columns of the inverter table on the realtime page.
 const (
 	colID = iota
 	colPower
@@ -47,7 +46,6 @@ type ecuStatus struct {
 	location        *time.Location
 }
 
-// parseHome extracts the system totals from the label/value table.
 func parseHome(page []byte) (ecuStatus, error) {
 	rows, err := tableRows(page)
 	if err != nil {
@@ -127,8 +125,7 @@ func parseChannel(cells []string, loc *time.Location) (domain.InverterDetails, e
 	return channel, errors.Join(errs...)
 }
 
-// fieldErrors collects the errors of parseField calls, so that a record can be
-// parsed in one expression and checked once.
+// fieldErrors lets a record be parsed in one expression and checked once.
 type fieldErrors []error
 
 //nolint:ireturn // T is the concrete type of the parsed field
@@ -140,7 +137,7 @@ func parseField[T any](errs *fieldErrors, name, text string, parse func(string) 
 	return value
 }
 
-// channelNumber returns the 1-based channel of an ID such as "404000000001-B".
+// channelNumber returns 2 for "404000000001-B".
 func channelNumber(id string) (int, error) {
 	_, channel, _ := strings.Cut(id, "-")
 	if len(channel) != 1 || channel[0] < 'A' || channel[0] > 'Z' {
@@ -149,7 +146,6 @@ func channelNumber(id string) (int, error) {
 	return int(channel[0]-'A') + 1, nil
 }
 
-// optionalNumber is number with the "-" placeholder read as zero.
 func optionalNumber(s string) (float64, error) {
 	if s == noValue {
 		return 0, nil
@@ -157,7 +153,7 @@ func optionalNumber(s string) (float64, error) {
 	return number(s)
 }
 
-// number parses the number in a "value unit" cell such as "219 V".
+// number returns 219 for "219 V".
 func number(s string) (float64, error) {
 	text, _, _ := strings.Cut(s, " ")
 	value, err := strconv.ParseFloat(text, 64)

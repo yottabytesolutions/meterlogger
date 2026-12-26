@@ -10,6 +10,10 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
+// maxRowspan bounds the cells a corrupt page can expand to. Real spans cover the
+// channels of one inverter.
+const maxRowspan = 16
+
 // tableRows returns the cell texts of every table row on the page. A cell with
 // a rowspan is repeated in each row it covers, so all rows of a table have the
 // same columns.
@@ -58,7 +62,6 @@ func (s rowspans) add(column int, text string, rows int) {
 	}
 }
 
-// fill appends the spanned cells that directly follow the given cells.
 func (s rowspans) fill(cells []string) []string {
 	for {
 		column := len(cells)
@@ -81,13 +84,12 @@ func rowspan(cell *html.Node) int {
 			continue
 		}
 		if rows, err := strconv.Atoi(attr.Val); err == nil {
-			return rows
+			return min(rows, maxRowspan)
 		}
 	}
 	return 1
 }
 
-// nodeText returns the text below node with whitespace normalised.
 func nodeText(node *html.Node) string {
 	var text strings.Builder
 	for child := range node.Descendants() {
