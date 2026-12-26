@@ -16,8 +16,8 @@ import (
 var solarTracer = otel.Tracer("solar-meter-service")
 
 type SolarLoggingService struct {
-	source         domain.EnvoySolarReader
-	sink           domain.EnvoySolarRepository
+	source         domain.SolarReader
+	sink           domain.SolarRepository
 	interval       time.Duration
 	flushInterval  time.Duration
 	logger         *slog.Logger
@@ -27,8 +27,8 @@ type SolarLoggingService struct {
 }
 
 func NewSolarLoggingService(
-	source domain.EnvoySolarReader,
-	sink domain.EnvoySolarRepository,
+	source domain.SolarReader,
+	sink domain.SolarRepository,
 	interval time.Duration,
 	flushInterval time.Duration,
 	logger *slog.Logger,
@@ -112,7 +112,7 @@ func (s *SolarLoggingService) runReadAndStore(ctx context.Context) error {
 	ctx, span := solarTracer.Start(ctx, "ReadAndStore")
 	defer span.End()
 
-	meterData, err := s.source.ReadEnvoySolarData(ctx)
+	meterData, err := s.source.ReadSolarData(ctx)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "read solar data failed")
@@ -133,7 +133,7 @@ func (s *SolarLoggingService) runReadAndStore(ctx context.Context) error {
 	}
 
 	storeErr := withStoreTimeout(ctx, func(c context.Context) error {
-		return s.sink.StoreEnvoySolarData(c, meterData)
+		return s.sink.StoreSolarData(c, meterData)
 	})
 	if storeErr != nil {
 		span.RecordError(storeErr)

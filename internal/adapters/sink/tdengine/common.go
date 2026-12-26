@@ -37,7 +37,7 @@ type HeatStore = sqlsink.HeatStore
 // GridStore implements domain.GridTelegramRepository for TDEngine.
 type GridStore = sqlsink.GridStore
 
-// SolarStore implements domain.EnvoySolarRepository for TDEngine.
+// SolarStore implements domain.SolarRepository for TDEngine.
 type SolarStore = sqlsink.SolarStore
 
 // DucoStore implements domain.DucoRepository for TDEngine.

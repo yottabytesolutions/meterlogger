@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/source/ducobox"
-	"github.com/yottabytesolutions/meterlogger/internal/adapters/source/enphase"
 	"github.com/yottabytesolutions/meterlogger/internal/config"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
@@ -173,43 +172,23 @@ func readOneGridTelegram(ctx context.Context, reader domain.GridTelegramReader) 
 	return domain.GridTelegram{}, fmt.Errorf("read grid telegram: %w", err)
 }
 
-// probeSolar takes one production reading from the Enphase Envoy gateway.
+// probeSolar takes one production reading from the configured solar gateway.
 func probeSolar(ctx context.Context, l *slog.Logger) (json.RawMessage, error) {
-	if missing := missingEnphaseFields(cfg.Enphase); len(missing) > 0 {
+	source := cfg.SolarSource()
+	if len(source.Problems) > 0 {
 		return nil, fmt.Errorf(
-			"solar source not configured: Enphase %s empty", strings.Join(missing, ", "),
+			"solar source not configured: %s: %s", source.Name, strings.Join(source.Problems, ", "),
 		)
 	}
-	reader := enphase.NewEnvoyReader(enphase.Config{
-		EnvoyURL: cfg.Enphase.EnvoyURL,
-		User:     cfg.Enphase.User,
-		Password: cfg.Enphase.Password,
-		Serial:   cfg.Enphase.Serial,
-	}, l)
-	data, err := reader.ReadEnvoySolarData(ctx)
+	reader, err := newSolarReader(source.Name, l)
 	if err != nil {
-		return nil, fmt.Errorf("read envoy solar data: %w", err)
+		return nil, err
+	}
+	data, err := reader.ReadSolarData(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read solar data: %w", err)
 	}
 	return marshalReading(data)
-}
-
-// missingEnphaseFields lists the Enphase config fields required for a probe
-// that are empty.
-func missingEnphaseFields(c config.EnphaseConfig) []string {
-	var missing []string
-	if c.EnvoyURL == "" {
-		missing = append(missing, "EnvoyURL")
-	}
-	if c.User == "" {
-		missing = append(missing, "User")
-	}
-	if c.Password == "" {
-		missing = append(missing, "Password")
-	}
-	if c.Serial == "" {
-		missing = append(missing, "Serial")
-	}
-	return missing
 }
 
 // ventilationProbeResult combines the DucoBox status with, when nodes are

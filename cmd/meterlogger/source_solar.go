@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"os"
 
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/clickhouse"
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/mqtt"
@@ -10,32 +12,48 @@ import (
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/qdb"
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/sqlsink"
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/source/enphase"
+	"github.com/yottabytesolutions/meterlogger/internal/config"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 	"github.com/yottabytesolutions/meterlogger/internal/healthserver"
 	"github.com/yottabytesolutions/meterlogger/internal/metrics"
 	"github.com/yottabytesolutions/meterlogger/internal/service"
 )
 
-//nolint:dupl // per-source constructor sets are parallel by design, distinct domain types
 func buildSolarSinks(
 	ctx context.Context, l *slog.Logger,
 	healthSrv *healthserver.Server,
 	dbs dbConnections,
-) []domain.EnvoySolarRepository {
-	return buildSourceSinks(ctx, l, healthSrv, dbs, cfg.Enphase.Measurement,
-		func(c *qdb.DBClient, m string, l *slog.Logger) domain.EnvoySolarRepository {
+) []domain.SolarRepository {
+	return buildSourceSinks(ctx, l, healthSrv, dbs, cfg.SolarSource().Measurement,
+		func(c *qdb.DBClient, m string, l *slog.Logger) domain.SolarRepository {
 			return qdb.NewQuestDBSolarWriter(c, m, l)
 		},
-		func(c *mqtt.Client, m string, l *slog.Logger) domain.EnvoySolarRepository {
+		func(c *mqtt.Client, m string, l *slog.Logger) domain.SolarRepository {
 			return mqtt.NewSolarWriter(c, m, l)
 		},
-		func(ctx context.Context, db *sqlsink.DB, m string, l *slog.Logger) (domain.EnvoySolarRepository, error) {
+		func(ctx context.Context, db *sqlsink.DB, m string, l *slog.Logger) (domain.SolarRepository, error) {
 			return sqlsink.NewSolarStore(ctx, db, m, l)
 		},
-		func(ctx context.Context, db *clickhouse.DB, m string, l *slog.Logger) (domain.EnvoySolarRepository, error) {
+		func(ctx context.Context, db *clickhouse.DB, m string, l *slog.Logger) (domain.SolarRepository, error) {
 			return clickhouse.NewSolarStore(ctx, db, m, l)
 		},
 	)
+}
+
+// newSolarReader builds the reader for the named solar gateway. Shared by
+// runSolarMeter and the solar probe so both exercise the same wiring.
+//
+//nolint:ireturn // factory selects between reader implementations behind the domain port
+func newSolarReader(gateway string, l *slog.Logger) (domain.SolarReader, error) {
+	if gateway != config.SolarEnphase {
+		return nil, fmt.Errorf("no reader for solar gateway %q", gateway)
+	}
+	return enphase.NewEnvoyReader(enphase.Config{
+		EnvoyURL: cfg.Enphase.EnvoyURL,
+		User:     cfg.Enphase.User,
+		Password: cfg.Enphase.Password,
+		Serial:   cfg.Enphase.Serial,
+	}, l), nil
 }
 
 func runSolarMeter(
@@ -56,19 +74,18 @@ func runSolarMeter(
 		}
 	}()
 
+	source := cfg.SolarSource()
+	reader, err := newSolarReader(source.Name, l)
+	if err != nil {
+		l.ErrorContext(ctx, "failed to create solar reader", slog.Any("error", err))
+		os.Exit(1)
+	}
+
 	startService(
 		ctx, l, "Solar Meter", service.NewSolarLoggingService(
-			enphase.NewEnvoyReader(
-				enphase.Config{
-					EnvoyURL: cfg.Enphase.EnvoyURL,
-					User:     cfg.Enphase.User,
-					Password: cfg.Enphase.Password,
-					Serial:   cfg.Enphase.Serial,
-				},
-				l,
-			),
+			reader,
 			repo,
-			cfg.Enphase.ScrapeInterval,
+			source.ScrapeInterval,
 			cfg.FlushInterval,
 			l,
 		).WithMetrics(appMetrics),

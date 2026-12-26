@@ -64,7 +64,7 @@ func TestInverterDeduplicator_Filter(t *testing.T) {
 	d := newInverterDeduplicator()
 	for _, step := range steps {
 		t.Run(step.name, func(t *testing.T) {
-			got := serials(d.filter(domain.EnvoySolarData{Inverters: step.in}).Inverters)
+			got := serials(d.filter(domain.SolarData{Inverters: step.in}).Inverters)
 			if !slices.Equal(got, step.want) {
 				t.Errorf("filter() serials = %v, want %v", got, step.want)
 			}
@@ -77,11 +77,11 @@ func TestInverterDeduplicator_ZeroReportTime(t *testing.T) {
 	d := newInverterDeduplicator()
 
 	one := []domain.InverterDetails{inv("z", zero)}
-	first := serials(d.filter(domain.EnvoySolarData{Inverters: one}).Inverters)
+	first := serials(d.filter(domain.SolarData{Inverters: one}).Inverters)
 	if !slices.Equal(first, []string{"z"}) {
 		t.Errorf("first zero-time filter = %v, want [z]", first)
 	}
-	second := serials(d.filter(domain.EnvoySolarData{Inverters: one}).Inverters)
+	second := serials(d.filter(domain.SolarData{Inverters: one}).Inverters)
 	if !slices.Equal(second, []string{}) {
 		t.Errorf("second zero-time filter = %v, want []", second)
 	}
@@ -92,15 +92,15 @@ func TestInverterDeduplicator_ZeroReportTime(t *testing.T) {
 func TestInverterDeduplicator_PreservesAggregateAndInput(t *testing.T) {
 	base := time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC)
 	d := newInverterDeduplicator()
-	d.filter(domain.EnvoySolarData{Inverters: []domain.InverterDetails{inv("a", base)}})
+	d.filter(domain.SolarData{Inverters: []domain.InverterDetails{inv("a", base)}})
 
-	input := domain.EnvoySolarData{
-		Watt: 2500, ProductionWh: 1000, PanelCount: 2, EnvoySerial: dedupTestEnvoy,
+	input := domain.SolarData{
+		Watt: 2500, ProductionWh: 1000, PanelCount: 2, Gateway: domain.SolarGateway{Serial: dedupTestEnvoy},
 		Inverters: []domain.InverterDetails{inv("a", base), inv("b", base)},
 	}
 	out := d.filter(input)
 
-	if out.Watt != 2500 || out.ProductionWh != 1000 || out.PanelCount != 2 || out.EnvoySerial != dedupTestEnvoy {
+	if out.Watt != 2500 || out.ProductionWh != 1000 || out.PanelCount != 2 || out.Gateway.Serial != dedupTestEnvoy {
 		t.Errorf("aggregate fields changed: %+v", out)
 	}
 	if len(input.Inverters) != 2 {
@@ -116,8 +116,8 @@ func TestInverterDeduplicator_PreservesAggregateAndInput(t *testing.T) {
 // inverter only once.
 func TestSolarLoggingService_DeduplicatesInverters(t *testing.T) {
 	report := time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC)
-	data := domain.EnvoySolarData{
-		Watt: 300, EnvoySerial: dedupTestEnvoy,
+	data := domain.SolarData{
+		Watt: 300, Gateway: domain.SolarGateway{Serial: dedupTestEnvoy},
 		Inverters: []domain.InverterDetails{inv("a", report), inv("b", report)},
 	}
 	reader := &mockSolarReader{data: data}

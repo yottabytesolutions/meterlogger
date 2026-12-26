@@ -321,8 +321,8 @@ func TestSolarStore_InsertArgs(t *testing.T) {
 	}
 	ts := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	reportTS := ts.Add(time.Minute)
-	data := domain.EnvoySolarData{
-		ReadingTime: ts, ProductionWh: 123.4, Watt: 567.8, PanelCount: 10, EnvoySerial: "e1",
+	data := domain.SolarData{
+		ReadingTime: ts, ProductionWh: 123.4, Watt: 567.8, PanelCount: 10, Gateway: domain.SolarGateway{Serial: "e1"},
 		Inverters: []domain.InverterDetails{{
 			SerialNumber: "inv1", Chaneid: 3, Producing: true, Operating: true,
 			Phase: "L1", Communicating: false, ReportTime: reportTS,
@@ -338,8 +338,8 @@ func TestSolarStore_InsertArgs(t *testing.T) {
 			"", 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0, 0.0, 0, 0,
 		).
 		WillReturnResult(sqlmock.NewResult(1, 1))
-	if storeErr := store.StoreEnvoySolarData(context.Background(), data); storeErr != nil {
-		t.Errorf("StoreEnvoySolarData: %v", storeErr)
+	if storeErr := store.StoreSolarData(context.Background(), data); storeErr != nil {
+		t.Errorf("StoreSolarData: %v", storeErr)
 	}
 	if metErr := mock.ExpectationsWereMet(); metErr != nil {
 		t.Error(metErr)
@@ -354,8 +354,8 @@ func TestSolarStore_InverterErrorContinues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSolarStore: %v", err)
 	}
-	data := domain.EnvoySolarData{
-		EnvoySerial: "e1",
+	data := domain.SolarData{
+		Gateway: domain.SolarGateway{Serial: "e1"},
 		Inverters: []domain.InverterDetails{
 			{SerialNumber: "inv1"},
 			{SerialNumber: "inv2"},
@@ -364,7 +364,7 @@ func TestSolarStore_InverterErrorContinues(t *testing.T) {
 	mock.ExpectExec("INSERT INTO solar ").WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectExec("INSERT INTO solar_inverters").WillReturnError(errTest)
 	mock.ExpectExec("INSERT INTO solar_inverters").WillReturnResult(sqlmock.NewResult(1, 1))
-	if storeErr := store.StoreEnvoySolarData(context.Background(), data); storeErr == nil {
+	if storeErr := store.StoreSolarData(context.Background(), data); storeErr == nil {
 		t.Error("expected error, got nil")
 	}
 	if metErr := mock.ExpectationsWereMet(); metErr != nil {
@@ -538,7 +538,7 @@ func TestStore_ErrorPaths(t *testing.T) {
 			t.Fatalf("NewSolarStore: %v", err)
 		}
 		mock.ExpectExec("INSERT INTO solar").WillReturnError(errTest)
-		if storeErr := store.StoreEnvoySolarData(context.Background(), domain.EnvoySolarData{}); storeErr == nil {
+		if storeErr := store.StoreSolarData(context.Background(), domain.SolarData{}); storeErr == nil {
 			t.Error("expected error, got nil")
 		}
 	})

@@ -98,28 +98,28 @@ func newEnvoyHTTPClient() *http.Client {
 	}
 }
 
-func (e *EnvoyReader) ReadEnvoySolarData(ctx context.Context) (domain.EnvoySolarData, error) {
+func (e *EnvoyReader) ReadSolarData(ctx context.Context) (domain.SolarData, error) {
 	if err := e.ensureToken(ctx); err != nil {
 		e.logger.ErrorContext(ctx, "Failed to get a valid token", slog.Any("error", err))
-		return domain.EnvoySolarData{}, err
+		return domain.SolarData{}, err
 	}
 
 	meterData, err := e.getMeterData(ctx)
 	if err != nil {
 		e.logger.ErrorContext(ctx, "Failed to get meter data", slog.Any("error", err))
-		return domain.EnvoySolarData{}, err
+		return domain.SolarData{}, err
 	}
 
 	inventoryData, err := e.getInventoryData(ctx)
 	if err != nil {
 		e.logger.ErrorContext(ctx, "Failed to get inventory data", slog.Any("error", err))
-		return domain.EnvoySolarData{}, err
+		return domain.SolarData{}, err
 	}
 
 	inverterData, err := e.getInverterData(ctx)
 	if err != nil {
 		e.logger.ErrorContext(ctx, "Failed to get inverter data", slog.Any("error", err))
-		return domain.EnvoySolarData{}, err
+		return domain.SolarData{}, err
 	}
 
 	// device_data is supplementary: it enriches inverter rows with electrical
@@ -153,7 +153,7 @@ func (e *EnvoyReader) ReadEnvoySolarData(ctx context.Context) (domain.EnvoySolar
 
 	if inverterProductionData == nil {
 		e.logger.ErrorContext(ctx, "Inverter Production data not found")
-		return domain.EnvoySolarData{}, errors.New("inverters data not found")
+		return domain.SolarData{}, errors.New("inverters data not found")
 	}
 
 	deviceLookup := deviceDataBySerial(deviceData)
@@ -178,14 +178,32 @@ func (e *EnvoyReader) ReadEnvoySolarData(ctx context.Context) (domain.EnvoySolar
 		}
 	}
 
-	return domain.EnvoySolarData{
+	return domain.SolarData{
+		Gateway:      e.gateway(),
 		ReadingTime:  time.Unix(int64(inverterProductionData.ReadingTime), 0),
 		ProductionWh: inverterProductionData.WhLifetime,
 		Watt:         inverterProductionData.WNow,
 		PanelCount:   inverterProductionData.ActiveCount,
-		EnvoySerial:  e.cfg.Serial,
 		Inverters:    inverters,
 	}, nil
+}
+
+func (e *EnvoyReader) gateway() domain.SolarGateway {
+	return domain.SolarGateway{
+		Serial:       e.cfg.Serial,
+		Manufacturer: "Enphase",
+		Model:        "Envoy",
+		InverterMetrics: []domain.InverterMetric{
+			domain.MetricPower,
+			domain.MetricEnergyToday,
+			domain.MetricDCVoltage,
+			domain.MetricDCCurrent,
+			domain.MetricACVoltage,
+			domain.MetricACFrequency,
+			domain.MetricTemperature,
+			domain.MetricSignal,
+		},
+	}
 }
 
 func (e *EnvoyReader) ensureToken(ctx context.Context) error {

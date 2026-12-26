@@ -36,7 +36,7 @@ func newInverterDeduplicator() *inverterDeduplicator {
 // caller's slice backing array is left untouched. An inverter with a zero
 // ReportTime is treated as a report at the zero instant: written once on first
 // sight, then suppressed until a real report arrives.
-func (d *inverterDeduplicator) filter(data domain.EnvoySolarData) domain.EnvoySolarData {
+func (d *inverterDeduplicator) filter(data domain.SolarData) domain.SolarData {
 	fresh := make([]domain.InverterDetails, 0, len(data.Inverters))
 	for _, inv := range data.Inverters {
 		last, seen := d.lastReport[inv.SerialNumber]

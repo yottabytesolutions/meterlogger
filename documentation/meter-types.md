@@ -402,7 +402,7 @@ The Envoy's TLS certificate is self-signed; TLS verification is disabled in the 
 
 ### Data combination
 
-The three API responses are combined into a single `EnvoySolarData`:
+The three API responses are combined into a single `SolarData`:
 
 - `ProductionWh`, `Watt`, `PanelCount` come from `/production.json` (first `Production` entry with type `eim`)
 - `Inverters` list is built from `/api/v1/production/inverters` cross-referenced with `/inventory.json` for phase and
@@ -417,7 +417,7 @@ sequenceDiagram
     participant Envoy as Envoy (local LAN)
 
     loop every ScrapeInterval
-        S ->> R: ReadEnvoySolarData()
+        S ->> R: ReadSolarData()
         R ->> R: ensureToken()
         R ->> Envoy: GET /production.json?details=1
         Envoy -->> R: production watts, lifetime Wh, panel count
@@ -425,8 +425,8 @@ sequenceDiagram
         Envoy -->> R: device inventory (phase assignments)
         R ->> Envoy: GET /api/v1/production/inverters
         Envoy -->> R: per-inverter watts & timestamps
-        R -->> S: EnvoySolarData
-        S ->> S: StoreEnvoySolarData(ctx, data)
+        R -->> S: SolarData
+        S ->> S: StoreSolarData(ctx, data)
     end
 ```
 

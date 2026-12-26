@@ -250,20 +250,20 @@ func TestNewQuestDbSolarWriter(t *testing.T) {
 	}
 }
 
-func TestSolarWriter_StoreEnvoySolarData_NoInverters(t *testing.T) {
+func TestSolarWriter_StoreSolarData_NoInverters(t *testing.T) {
 	client, sender := newTestDBClient()
 	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
 	ts := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
-	data := domain.EnvoySolarData{
-		EnvoySerial:  "12345",
+	data := domain.SolarData{
+		Gateway:      domain.SolarGateway{Serial: "12345"},
 		ProductionWh: 1000.5,
 		Watt:         250.0,
 		PanelCount:   10,
 		ReadingTime:  ts,
 		Inverters:    []domain.InverterDetails{},
 	}
-	if err := writer.StoreEnvoySolarData(context.Background(), data); err != nil {
-		t.Fatalf("StoreEnvoySolarData() unexpected error: %v", err)
+	if err := writer.StoreSolarData(context.Background(), data); err != nil {
+		t.Fatalf("StoreSolarData() unexpected error: %v", err)
 	}
 
 	row := requireRows(t, sender, 1)[0]
@@ -275,13 +275,13 @@ func TestSolarWriter_StoreEnvoySolarData_NoInverters(t *testing.T) {
 	assertAt(t, row, ts)
 }
 
-func TestSolarWriter_StoreEnvoySolarData_WithInverters(t *testing.T) {
+func TestSolarWriter_StoreSolarData_WithInverters(t *testing.T) {
 	client, sender := newTestDBClient()
 	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
 	readingTime := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	reportTime := time.Date(2026, 7, 1, 11, 59, 0, 0, time.UTC)
-	data := domain.EnvoySolarData{
-		EnvoySerial:  "serial-1",
+	data := domain.SolarData{
+		Gateway:      domain.SolarGateway{Serial: "serial-1"},
 		ProductionWh: 5000.0,
 		Watt:         300.0,
 		PanelCount:   20,
@@ -301,8 +301,8 @@ func TestSolarWriter_StoreEnvoySolarData_WithInverters(t *testing.T) {
 			},
 		},
 	}
-	if err := writer.StoreEnvoySolarData(context.Background(), data); err != nil {
-		t.Fatalf("StoreEnvoySolarData() with inverters unexpected error: %v", err)
+	if err := writer.StoreSolarData(context.Background(), data); err != nil {
+		t.Fatalf("StoreSolarData() with inverters unexpected error: %v", err)
 	}
 
 	rows := requireRows(t, sender, 2)
@@ -786,11 +786,11 @@ func (m *mockLineSenderWithCloseErr) Close(_ context.Context) error {
 	return errTest
 }
 
-func TestSolarWriter_StoreEnvoySolarData_WriteError(t *testing.T) {
+func TestSolarWriter_StoreSolarData_WriteError(t *testing.T) {
 	client := newTestDBClientWith(&mockLineSender{atErr: errTest})
 	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
-	data := domain.EnvoySolarData{
-		EnvoySerial:  "serial",
+	data := domain.SolarData{
+		Gateway:      domain.SolarGateway{Serial: "serial"},
 		ProductionWh: 1000.0,
 		Watt:         250.0,
 		PanelCount:   5,
@@ -798,8 +798,8 @@ func TestSolarWriter_StoreEnvoySolarData_WriteError(t *testing.T) {
 			{SerialNumber: "inv1", Chaneid: 1},
 		},
 	}
-	err := writer.StoreEnvoySolarData(context.Background(), data)
+	err := writer.StoreSolarData(context.Background(), data)
 	if err == nil {
-		t.Error("StoreEnvoySolarData should return error when sender fails")
+		t.Error("StoreSolarData should return error when sender fails")
 	}
 }

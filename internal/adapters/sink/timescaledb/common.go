@@ -35,7 +35,7 @@ type HeatStore = sqlsink.HeatStore
 // GridStore implements domain.GridTelegramRepository for TimescaleDB.
 type GridStore = sqlsink.GridStore
 
-// SolarStore implements domain.EnvoySolarRepository for TimescaleDB.
+// SolarStore implements domain.SolarRepository for TimescaleDB.
 type SolarStore = sqlsink.SolarStore
 
 // DucoStore implements domain.DucoRepository for TimescaleDB.

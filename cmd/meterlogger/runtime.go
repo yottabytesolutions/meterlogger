@@ -138,7 +138,7 @@ func sourceEnabled(name string) bool {
 	case config.SourceGrid:
 		return cfg.Grid.Enabled
 	case config.SourceSolar:
-		return cfg.Enphase.Enabled
+		return cfg.SolarSource().Enabled
 	case config.SourceVentilation:
 		return cfg.Ventilation.Enabled
 	}
