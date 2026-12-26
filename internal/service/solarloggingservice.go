@@ -141,6 +141,7 @@ func (s *SolarLoggingService) runReadAndStore(ctx context.Context) error {
 		s.metrics.WriteErrorsTotal.WithLabelValues("multisink", "solar").Inc()
 		return storeErr
 	}
+	s.dedup.markStored(meterData.Inverters)
 	s.metrics.WritesTotal.WithLabelValues("multisink", "solar").Inc()
 	if !s.dataFlowLogged {
 		s.logger.InfoContext(ctx, "solar data flow started successfully")

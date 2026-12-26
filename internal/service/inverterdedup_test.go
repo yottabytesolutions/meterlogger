@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -21,6 +22,12 @@ func serials(inverters []domain.InverterDetails) []string {
 		out[i] = v.SerialNumber
 	}
 	return out
+}
+
+func filterAndMark(d *inverterDeduplicator, inverters []domain.InverterDetails) []domain.InverterDetails {
+	fresh := d.filter(domain.SolarData{Inverters: inverters}).Inverters
+	d.markStored(fresh)
+	return fresh
 }
 
 func TestInverterDeduplicator_Filter(t *testing.T) {
@@ -64,7 +71,7 @@ func TestInverterDeduplicator_Filter(t *testing.T) {
 	d := newInverterDeduplicator()
 	for _, step := range steps {
 		t.Run(step.name, func(t *testing.T) {
-			got := serials(d.filter(domain.SolarData{Inverters: step.in}).Inverters)
+			got := serials(filterAndMark(d, step.in))
 			if !slices.Equal(got, step.want) {
 				t.Errorf("filter() serials = %v, want %v", got, step.want)
 			}
@@ -77,11 +84,11 @@ func TestInverterDeduplicator_ZeroReportTime(t *testing.T) {
 	d := newInverterDeduplicator()
 
 	one := []domain.InverterDetails{inv("z", zero)}
-	first := serials(d.filter(domain.SolarData{Inverters: one}).Inverters)
+	first := serials(filterAndMark(d, one))
 	if !slices.Equal(first, []string{"z"}) {
 		t.Errorf("first zero-time filter = %v, want [z]", first)
 	}
-	second := serials(d.filter(domain.SolarData{Inverters: one}).Inverters)
+	second := serials(filterAndMark(d, one))
 	if !slices.Equal(second, []string{}) {
 		t.Errorf("second zero-time filter = %v, want []", second)
 	}
@@ -92,7 +99,7 @@ func TestInverterDeduplicator_ZeroReportTime(t *testing.T) {
 func TestInverterDeduplicator_PreservesAggregateAndInput(t *testing.T) {
 	base := time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC)
 	d := newInverterDeduplicator()
-	d.filter(domain.SolarData{Inverters: []domain.InverterDetails{inv("a", base)}})
+	filterAndMark(d, []domain.InverterDetails{inv("a", base)})
 
 	input := domain.SolarData{
 		Watt: 2500, ProductionWh: 1000, PanelCount: 2, Gateway: domain.SolarGateway{Serial: dedupTestEnvoy},
@@ -138,5 +145,28 @@ func TestSolarLoggingService_DeduplicatesInverters(t *testing.T) {
 	}
 	if got := len(repo.stored[1].Inverters); got != 0 {
 		t.Errorf("second poll inverter rows = %d, want 0 (deduplicated)", got)
+	}
+}
+
+func TestSolarLoggingService_RetriesInvertersAfterFailedStore(t *testing.T) {
+	report := time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC)
+	reader := &mockSolarReader{data: domain.SolarData{Inverters: []domain.InverterDetails{inv("a", report)}}}
+	repo := &mockSolarRepo{storeErr: errors.New("database down")}
+	svc := NewSolarLoggingService(reader, repo, time.Hour, time.Hour, testLogger())
+
+	if err := svc.runReadAndStore(context.Background()); err == nil {
+		t.Fatal("runReadAndStore: want the store error")
+	}
+	repo.storeErr = nil
+	for range 2 {
+		if err := svc.runReadAndStore(context.Background()); err != nil {
+			t.Fatalf("runReadAndStore: %v", err)
+		}
+	}
+
+	for i, want := range []int{1, 1, 0} {
+		if got := len(repo.stored[i].Inverters); got != want {
+			t.Errorf("poll %d passed %d inverter rows to the sink, want %d", i, got, want)
+		}
 	}
 }

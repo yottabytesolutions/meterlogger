@@ -17,6 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `EnvoySerial`, next to the manufacturer, model and available inverter metrics. Database
   columns, MQTT topics and MQTT payloads are unchanged.
 
+### Fixed
+- Inverter rows of a failed store are retried on the next poll instead of being lost. With
+  several sinks enabled, sinks that did store them can receive the same rows again.
+
 ## [1.7.1] - 2026-11-16
 
 ### Changed
