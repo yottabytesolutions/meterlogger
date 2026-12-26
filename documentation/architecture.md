@@ -38,7 +38,7 @@ flowchart TD
     subgraph domain["internal/domain/"]
         dgrid["grid.go\nGridTelegram · GridTelegramReader · GridTelegramRepository"]
         dheat["heat.go\nHeatTelegram · HeatMeterReader · HeatMeterRepository"]
-        dsolar["solar.go\nEnvoySolarData · InverterDetails · EnvoySolarReader · EnvoySolarRepository"]
+        dsolar["solar.go\nEnvoySolarData · SolarGateway · InverterDetails · SolarReader · SolarRepository"]
         dvent["ventilation.go\nDucoBoxStatus · node structs · DucoReader · DucoRepository"]
     end
 

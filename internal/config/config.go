@@ -49,6 +49,7 @@ type Config struct {
 	FlushInterval time.Duration
 	HTTPServer    HTTPServerConfig
 	Enphase       EnphaseConfig
+	APsystems     APsystemsConfig
 	Heat          HeatConfig
 	Grid          GridConfig
 	QuestDB       QuestDBConfig
@@ -105,6 +106,16 @@ type EnphaseConfig struct {
 	Password       string
 	Serial         string
 	EnvoyURL       string
+	ScrapeInterval time.Duration
+}
+
+// APsystemsConfig configures the APsystems ECU solar reader. It is an
+// alternative to Enphase: both feed the solar source, so only one can be
+// enabled per process.
+type APsystemsConfig struct {
+	Enabled        bool
+	Measurement    string
+	ECUURL         string
 	ScrapeInterval time.Duration
 }
 

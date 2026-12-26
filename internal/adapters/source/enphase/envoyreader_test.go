@@ -3,6 +3,7 @@ package enphase
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -201,7 +202,7 @@ func TestUnmarshalDeviceData_Invalid(t *testing.T) {
 	}
 }
 
-func TestReadEnvoySolarData_Success(t *testing.T) {
+func TestReadSolarData_Success(t *testing.T) {
 	// Set up mock HTTP responses
 	meterData := MeterReading{
 		Production: []Production{
@@ -269,9 +270,9 @@ func TestReadEnvoySolarData_Success(t *testing.T) {
 		token:  makeTestToken(),
 	}
 
-	result, err := reader.ReadEnvoySolarData(context.Background())
+	result, err := reader.ReadSolarData(context.Background())
 	if err != nil {
-		t.Fatalf("ReadEnvoySolarData() error: %v", err)
+		t.Fatalf("ReadSolarData() error: %v", err)
 	}
 
 	if result.PanelCount != 2 {
@@ -280,8 +281,8 @@ func TestReadEnvoySolarData_Success(t *testing.T) {
 	if result.Watt != 300.0 {
 		t.Errorf("Watt = %v, want 300.0", result.Watt)
 	}
-	if result.EnvoySerial != testEnvoySerialNo {
-		t.Errorf("EnvoySerial = %q, want serial123", result.EnvoySerial)
+	if result.Gateway.Serial != testEnvoySerialNo {
+		t.Errorf("EnvoySerial = %q, want serial123", result.Gateway.Serial)
 	}
 	if len(result.Inverters) != 2 {
 		t.Errorf("Inverters count = %d, want 2", len(result.Inverters))
@@ -327,10 +328,10 @@ func assertDeviceDataMerged(t *testing.T, inverters []domain.InverterDetails) {
 	}
 }
 
-// TestReadEnvoySolarData_DeviceDataErrorDegrades verifies that a device_data
+// TestReadSolarData_DeviceDataErrorDegrades verifies that a device_data
 // failure does not fail the whole read: the aggregate and per-panel watts still
 // come back, with zero electrical fields.
-func TestReadEnvoySolarData_DeviceDataErrorDegrades(t *testing.T) {
+func TestReadSolarData_DeviceDataErrorDegrades(t *testing.T) {
 	meterData := MeterReading{
 		Production: []Production{
 			{Type: testProductionTypeInverters, ActiveCount: 1, WNow: 100, ReadingTime: int(time.Now().Unix())},
@@ -372,9 +373,9 @@ func TestReadEnvoySolarData_DeviceDataErrorDegrades(t *testing.T) {
 		token:  makeTestToken(),
 	}
 
-	result, err := reader.ReadEnvoySolarData(context.Background())
+	result, err := reader.ReadSolarData(context.Background())
 	if err != nil {
-		t.Fatalf("ReadEnvoySolarData() should degrade, got error: %v", err)
+		t.Fatalf("ReadSolarData() should degrade, got error: %v", err)
 	}
 	if len(result.Inverters) != 1 {
 		t.Fatalf("Inverters count = %d, want 1", len(result.Inverters))
@@ -387,7 +388,7 @@ func TestReadEnvoySolarData_DeviceDataErrorDegrades(t *testing.T) {
 	}
 }
 
-func TestReadEnvoySolarData_MissingInvertersProduction(t *testing.T) {
+func TestReadSolarData_MissingInvertersProduction(t *testing.T) {
 	// Meter data with no "inverters" type production
 	meterData := MeterReading{
 		Production: []Production{
@@ -429,13 +430,13 @@ func TestReadEnvoySolarData_MissingInvertersProduction(t *testing.T) {
 		token:  makeTestToken(),
 	}
 
-	_, err := reader.ReadEnvoySolarData(context.Background())
+	_, err := reader.ReadSolarData(context.Background())
 	if err == nil {
-		t.Error("ReadEnvoySolarData() should return error when inverters production not found")
+		t.Error("ReadSolarData() should return error when inverters production not found")
 	}
 }
 
-func TestReadEnvoySolarData_MeterDataError(t *testing.T) {
+func TestReadSolarData_MeterDataError(t *testing.T) {
 	server := httptest.NewServer(
 		http.HandlerFunc(
 			func(w http.ResponseWriter, _ *http.Request) {
@@ -455,13 +456,13 @@ func TestReadEnvoySolarData_MeterDataError(t *testing.T) {
 		token:  makeTestToken(),
 	}
 
-	_, err := reader.ReadEnvoySolarData(context.Background())
+	_, err := reader.ReadSolarData(context.Background())
 	if err == nil {
-		t.Error("ReadEnvoySolarData() should return error on HTTP failure")
+		t.Error("ReadSolarData() should return error on HTTP failure")
 	}
 }
 
-func TestReadEnvoySolarData_InventoryError(t *testing.T) {
+func TestReadSolarData_InventoryError(t *testing.T) {
 	meterData := MeterReading{
 		Production: []Production{
 			{Type: testProductionTypeInverters, ActiveCount: 1, WNow: 100},
@@ -493,13 +494,13 @@ func TestReadEnvoySolarData_InventoryError(t *testing.T) {
 		token:  makeTestToken(),
 	}
 
-	_, err := reader.ReadEnvoySolarData(context.Background())
+	_, err := reader.ReadSolarData(context.Background())
 	if err == nil {
-		t.Error("ReadEnvoySolarData() should return error when inventory call fails")
+		t.Error("ReadSolarData() should return error when inventory call fails")
 	}
 }
 
-func TestReadEnvoySolarData_InverterDataError(t *testing.T) {
+func TestReadSolarData_InverterDataError(t *testing.T) {
 	meterData := MeterReading{
 		Production: []Production{
 			{Type: testProductionTypeInverters, ActiveCount: 1, WNow: 100},
@@ -535,9 +536,9 @@ func TestReadEnvoySolarData_InverterDataError(t *testing.T) {
 		token:  makeTestToken(),
 	}
 
-	_, err := reader.ReadEnvoySolarData(context.Background())
+	_, err := reader.ReadSolarData(context.Background())
 	if err == nil {
-		t.Error("ReadEnvoySolarData() should return error when inverter data call fails")
+		t.Error("ReadSolarData() should return error when inverter data call fails")
 	}
 }
 
@@ -593,6 +594,25 @@ func TestQueryEnvoy_UnexpectedStatusCode(t *testing.T) {
 	_, err := queryEnvoy(context.Background(), server.URL+"/test", "fake-token", testLogger())
 	if err == nil {
 		t.Error("queryEnvoy() should return error for non-200 status")
+	}
+}
+
+func TestQueryEnvoy_ClassifiesUnavailability(t *testing.T) {
+	for code, unavailable := range map[int]bool{
+		http.StatusBadGateway:         true,
+		http.StatusServiceUnavailable: true,
+		http.StatusUnauthorized:       false,
+	} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(code)
+			}))
+			defer server.Close()
+			_, err := queryEnvoy(t.Context(), server.URL, "token", testLogger())
+			if err == nil || errors.Is(err, domain.ErrDeviceUnavailable) != unavailable {
+				t.Errorf("error = %v, want unavailable = %v", err, unavailable)
+			}
+		})
 	}
 }
 

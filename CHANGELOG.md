@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- APsystems ECU support for the `solar` source: system power, lifetime production and
+  per-channel power, AC voltage, frequency and temperature, read from the ECU's local web
+  interface. Verified on an ECU-3 with software V4.1. Configure it in the new `APsystems`
+  section; it replaces `Enphase` in a process, the two cannot be combined.
+
+### Changed
+- `probe --source solar` prints the gateway serial as `Gateway.Serial` instead of
+  `EnvoySerial`, next to the manufacturer, model and available inverter metrics. Database
+  columns, MQTT topics and MQTT payloads are unchanged.
+
+### Fixed
+- Solar polling no longer terminates the process when the gateway drops connections, sends
+  incomplete responses or answers with a 5xx status, for example while it restarts.
+- Inverter rows of a failed store are retried on the next poll instead of being lost. With
+  several sinks enabled, sinks that did store them can receive the same rows again.
+
 ## [1.7.1] - 2026-11-16
 
 ### Changed

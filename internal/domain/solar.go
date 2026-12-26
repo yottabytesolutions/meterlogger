@@ -5,24 +5,48 @@ import (
 	"time"
 )
 
-// EnvoySolarData is one snapshot from an Enphase Envoy gateway. ProductionWh
-// is the cumulative lifetime production. Watt is the current production
-// power. Inverters carries per-microinverter status when reachable.
-type EnvoySolarData struct {
+// InverterMetric names a per-inverter measurement that not every solar gateway
+// can provide.
+type InverterMetric string
+
+// Per-inverter measurements a gateway can declare in SolarGateway.
+const (
+	MetricPower       InverterMetric = "power"
+	MetricEnergyToday InverterMetric = "energy_today"
+	MetricDCVoltage   InverterMetric = "dc_voltage"
+	MetricDCCurrent   InverterMetric = "dc_current"
+	MetricACVoltage   InverterMetric = "ac_voltage"
+	MetricACFrequency InverterMetric = "ac_frequency"
+	MetricTemperature InverterMetric = "temperature"
+	MetricSignal      InverterMetric = "signal"
+)
+
+// SolarGateway describes the device that collects the inverter readings.
+// InverterMetrics lists what it measures per inverter; the InverterDetails
+// fields of any other metric are zero because they are unknown, not because
+// zero was measured.
+type SolarGateway struct {
+	Serial          string
+	Manufacturer    string
+	Model           string
+	InverterMetrics []InverterMetric
+}
+
+// SolarData is one snapshot from a solar gateway. ProductionWh is the
+// cumulative lifetime production. Watt is the current production power.
+// Inverters carries per-microinverter status when reachable.
+type SolarData struct {
+	Gateway      SolarGateway
 	ReadingTime  time.Time
 	ProductionWh float64
 	Watt         float64
 	PanelCount   int
-	EnvoySerial  string
 	Inverters    []InverterDetails
 }
 
-// InverterDetails is a per-microinverter row taken from the Envoy inventory,
-// production, and device_data endpoints. The electrical fields (DC and AC
-// voltage, current, frequency, temperature, reactive power, energy counters,
-// link quality) come from /ivp/pdm/device_data and are zero when that endpoint
-// has not yet reported a reading for the panel. Milli-unit values from the
-// Envoy are converted to base units (V, A, Hz) at the adapter boundary.
+// InverterDetails is one microinverter row, or one row per channel for
+// gateways that report channels separately. Adapters convert to base units
+// (V, A, Hz, Wh). Fields the gateway has no reading for are zero.
 type InverterDetails struct {
 	SerialNumber      string
 	Chaneid           int
@@ -35,7 +59,7 @@ type InverterDetails struct {
 	LastReportedWatts int
 	MaxReportWatts    int
 
-	// Electrical measurements from device_data lastReading.
+	// Electrical measurements.
 	DCVoltage    float64
 	DCCurrent    float64
 	ACVoltage    float64
@@ -45,25 +69,25 @@ type InverterDetails struct {
 	LeadingVArs  int
 	LaggingVArs  int
 
-	// Energy counters from device_data.
+	// Energy counters.
 	WhToday     int
 	WhYesterday int
 	WhWeek      int
 	WhLifetime  float64
 
-	// Powerline link quality from device_data lastReading.
+	// Powerline link quality.
 	RSSI int
 	ISSI int
 }
 
-// EnvoySolarRepository writes solar gateway snapshots to a storage backend.
-type EnvoySolarRepository interface {
-	StoreEnvoySolarData(ctx context.Context, data EnvoySolarData) error
+// SolarRepository writes solar gateway snapshots to a storage backend.
+type SolarRepository interface {
+	StoreSolarData(ctx context.Context, data SolarData) error
 	Flush(ctx context.Context) error
 	Close() error
 }
 
-// EnvoySolarReader reads one snapshot from an Enphase Envoy gateway.
-type EnvoySolarReader interface {
-	ReadEnvoySolarData(ctx context.Context) (EnvoySolarData, error)
+// SolarReader reads one snapshot from a solar gateway.
+type SolarReader interface {
+	ReadSolarData(ctx context.Context) (SolarData, error)
 }

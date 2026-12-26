@@ -1,0 +1,108 @@
+// Package apsystems implements the APsystems ECU solar reader. It scrapes the
+// local web interface of Linux-based ECUs (verified on an ECU-3 with software
+// V4.1), which has no API for current readings and no authentication.
+package apsystems
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/yottabytesolutions/meterlogger/internal/domain"
+)
+
+const (
+	homePath     = "/index.php/home"
+	realtimePath = "/index.php/realtimedata"
+
+	requestTimeout  = 10 * time.Second
+	maxPageBytes    = 1 << 20
+	wattHoursPerKWh = 1000
+)
+
+// ECUReader implements domain.SolarReader for an APsystems ECU.
+type ECUReader struct {
+	baseURL string
+	client  *http.Client
+}
+
+// NewECUReader creates a reader for the ECU web interface at baseURL, for
+// example http://192.168.1.50.
+func NewECUReader(baseURL string) *ECUReader {
+	return &ECUReader{
+		baseURL: strings.TrimRight(baseURL, "/"),
+		client:  &http.Client{Timeout: requestTimeout},
+	}
+}
+
+// ReadSolarData reads the system totals and the inverter table. The table is
+// empty after dark, which yields a snapshot without inverters.
+func (r *ECUReader) ReadSolarData(ctx context.Context) (domain.SolarData, error) {
+	homePage, err := r.fetch(ctx, homePath)
+	if err != nil {
+		return domain.SolarData{}, err
+	}
+	status, err := parseHome(homePage)
+	if err != nil {
+		return domain.SolarData{}, fmt.Errorf("parse %s: %w", homePath, err)
+	}
+
+	realtimePage, err := r.fetch(ctx, realtimePath)
+	if err != nil {
+		return domain.SolarData{}, err
+	}
+	inverters, err := parseRealtime(realtimePage, status.location)
+	if err != nil {
+		return domain.SolarData{}, fmt.Errorf("parse %s: %w", realtimePath, err)
+	}
+
+	return domain.SolarData{
+		Gateway:      gateway(status.ecuID),
+		ReadingTime:  time.Now(),
+		ProductionWh: status.lifetimeKWh * wattHoursPerKWh,
+		Watt:         status.powerW,
+		PanelCount:   status.invertersOnline,
+		Inverters:    inverters,
+	}, nil
+}
+
+func gateway(ecuID string) domain.SolarGateway {
+	return domain.SolarGateway{
+		Serial:       ecuID,
+		Manufacturer: "APsystems",
+		Model:        "ECU",
+		InverterMetrics: []domain.InverterMetric{
+			domain.MetricPower,
+			domain.MetricACVoltage,
+			domain.MetricACFrequency,
+			domain.MetricTemperature,
+		},
+	}
+}
+
+func (r *ECUReader) fetch(ctx context.Context, path string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.baseURL+path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", domain.ErrDeviceUnavailable, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode >= http.StatusInternalServerError {
+		return nil, fmt.Errorf("%w: get %s: status %s", domain.ErrDeviceUnavailable, path, resp.Status)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("get %s: unexpected status %s", path, resp.Status)
+	}
+	page, err := io.ReadAll(io.LimitReader(resp.Body, maxPageBytes))
+	if err != nil {
+		return nil, fmt.Errorf("%w: read %s: %w", domain.ErrDeviceUnavailable, path, err)
+	}
+	return page, nil
+}

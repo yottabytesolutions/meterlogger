@@ -307,15 +307,47 @@ func TestGasWriter_PublishesStateAndDiscovery(t *testing.T) {
 	}
 }
 
+func TestSolarWriter_AnnouncesOnlyGatewayMetrics(t *testing.T) {
+	fp := newFakePaho()
+	w := NewSolarWriter(newTestClient(fp, testConfig()), "solar", testLogger())
+	err := w.StoreSolarData(context.Background(), domain.SolarData{
+		Gateway: domain.SolarGateway{
+			Serial:          "ECU1",
+			InverterMetrics: []domain.InverterMetric{domain.MetricPower, domain.MetricDCVoltage},
+		},
+		Inverters: []domain.InverterDetails{{SerialNumber: "INV1-A", LastReportedWatts: 65}},
+	})
+	if err != nil {
+		t.Fatalf("StoreSolarData: %v", err)
+	}
+	const prefix = "homeassistant/sensor/meterlogger_solar_ECU1/inverter_INV1-A_"
+	for field, want := range map[string]int{
+		"watts": 1, "dc_voltage": 1,
+		"wh_today": 0, "dc_current": 0, "ac_voltage": 0, "ac_frequency": 0, "temperature_c": 0, "rssi": 0,
+	} {
+		if got := len(fp.byTopic(prefix + field + "/config")); got != want {
+			t.Errorf("%s discovery configs = %d, want %d", field, got, want)
+		}
+	}
+}
+
 func TestSolarWriter_PublishesSnapshotInvertersAndDiscovery(t *testing.T) {
 	fp := newFakePaho()
 	w := NewSolarWriter(newTestClient(fp, testConfig()), "solar", testLogger())
-	data := domain.EnvoySolarData{
+	data := domain.SolarData{
 		ReadingTime:  time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC),
 		ProductionWh: 1_234_567,
 		Watt:         2500,
 		PanelCount:   10,
-		EnvoySerial:  envoySerialNo,
+		Gateway: domain.SolarGateway{
+			Serial:       envoySerialNo,
+			Manufacturer: "Enphase",
+			Model:        "Envoy",
+			InverterMetrics: []domain.InverterMetric{
+				domain.MetricPower, domain.MetricEnergyToday, domain.MetricDCVoltage, domain.MetricDCCurrent,
+				domain.MetricACVoltage, domain.MetricACFrequency, domain.MetricTemperature, domain.MetricSignal,
+			},
+		},
 		Inverters: []domain.InverterDetails{{
 			SerialNumber:      "INV1",
 			Chaneid:           7,
@@ -329,8 +361,8 @@ func TestSolarWriter_PublishesSnapshotInvertersAndDiscovery(t *testing.T) {
 		}},
 	}
 
-	if err := w.StoreEnvoySolarData(context.Background(), data); err != nil {
-		t.Fatalf("StoreEnvoySolarData: %v", err)
+	if err := w.StoreSolarData(context.Background(), data); err != nil {
+		t.Fatalf("StoreSolarData: %v", err)
 	}
 
 	states := fp.byTopic("meterlogger/solar")

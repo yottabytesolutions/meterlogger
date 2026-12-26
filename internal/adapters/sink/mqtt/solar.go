@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
-// SolarWriter implements domain.EnvoySolarRepository over MQTT.
+// SolarWriter implements domain.SolarRepository over MQTT.
 type SolarWriter struct {
 	client      *Client
 	measurement string
@@ -25,7 +26,7 @@ func NewSolarWriter(client *Client, measurement string, logger *slog.Logger) *So
 	return &SolarWriter{client: client, measurement: measurement, logger: logger, announced: newOnceRegistry()}
 }
 
-// solarPayload is the flat JSON state message for one Envoy snapshot. Field
+// solarPayload is the flat JSON state message for one gateway snapshot. Field
 // names match the SQL sink columns.
 type solarPayload struct {
 	TS           string  `json:"ts"`
@@ -65,18 +66,18 @@ type inverterPayload struct {
 	ISSI           int     `json:"issi"`
 }
 
-// StoreEnvoySolarData publishes the gateway snapshot and one message per
+// StoreSolarData publishes the gateway snapshot and one message per
 // microinverter. Sensors are announced to Home Assistant on first sight of
 // each serial.
-func (w *SolarWriter) StoreEnvoySolarData(ctx context.Context, d domain.EnvoySolarData) error {
+func (w *SolarWriter) StoreSolarData(ctx context.Context, d domain.SolarData) error {
 	topic := w.client.stateTopic(w.measurement)
-	if err := w.announceEnvoy(ctx, topic, d); err != nil {
+	if err := w.announceGateway(ctx, topic, d); err != nil {
 		return err
 	}
 	w.logger.DebugContext(ctx, "mqtt: publishing solar snapshot", slog.String("topic", topic))
 	err := w.client.publishState(ctx, topic, solarPayload{
 		TS:           d.ReadingTime.Format(time.RFC3339),
-		EnvoySerial:  d.EnvoySerial,
+		EnvoySerial:  d.Gateway.Serial,
 		ProductionWh: d.ProductionWh,
 		Watt:         d.Watt,
 		PanelCount:   d.PanelCount,
@@ -90,7 +91,7 @@ func (w *SolarWriter) StoreEnvoySolarData(ctx context.Context, d domain.EnvoySol
 }
 
 func (w *SolarWriter) storeInverter(
-	ctx context.Context, d domain.EnvoySolarData, inv domain.InverterDetails,
+	ctx context.Context, d domain.SolarData, inv domain.InverterDetails,
 ) error {
 	topic := w.client.stateTopic(w.measurement+"_inverters", sanitizeID(inv.SerialNumber))
 	if err := w.announceInverter(ctx, topic, d, inv); err != nil {
@@ -98,7 +99,7 @@ func (w *SolarWriter) storeInverter(
 	}
 	return w.client.publishState(ctx, topic, inverterPayload{
 		TS:             inv.ReportTime.Format(time.RFC3339),
-		EnvoySerial:    d.EnvoySerial,
+		EnvoySerial:    d.Gateway.Serial,
 		InverterSerial: inv.SerialNumber,
 		ChannelID:      inv.Chaneid,
 		Operating:      inv.Operating,
@@ -125,11 +126,11 @@ func (w *SolarWriter) storeInverter(
 	})
 }
 
-func (w *SolarWriter) announceEnvoy(ctx context.Context, topic string, d domain.EnvoySolarData) error {
-	if d.EnvoySerial == "" || !w.announced.claim(d.EnvoySerial) {
+func (w *SolarWriter) announceGateway(ctx context.Context, topic string, d domain.SolarData) error {
+	if d.Gateway.Serial == "" || !w.announced.claim(d.Gateway.Serial) {
 		return nil
 	}
-	id := solarNodeID(d.EnvoySerial)
+	id := solarNodeID(d.Gateway.Serial)
 	sensors := []sensor{
 		{
 			field: "production_wh", name: "Lifetime production",
@@ -138,60 +139,25 @@ func (w *SolarWriter) announceEnvoy(ctx context.Context, topic string, d domain.
 		{field: "watt", name: "Production power", deviceClass: classPower, stateClass: stateMeasurement, unit: unitW},
 		{field: "panel_count", name: "Panel count", stateClass: stateMeasurement, diagnostic: true},
 	}
-	if err := w.client.publishDiscovery(ctx, id, solarDevice(d.EnvoySerial), topic, sensors); err != nil {
-		w.announced.release(d.EnvoySerial)
+	if err := w.client.publishDiscovery(ctx, id, solarDevice(d.Gateway), topic, sensors); err != nil {
+		w.announced.release(d.Gateway.Serial)
 		return err
 	}
 	return nil
 }
 
-// announceInverter adds one power sensor per microinverter to the Envoy
-// device, keyed by the inverter serial.
+// announceInverter adds the sensors of one microinverter to the gateway device,
+// keyed by the inverter serial.
 func (w *SolarWriter) announceInverter(
-	ctx context.Context, topic string, d domain.EnvoySolarData, inv domain.InverterDetails,
+	ctx context.Context, topic string, d domain.SolarData, inv domain.InverterDetails,
 ) error {
 	key := "inverter_" + inv.SerialNumber
 	if inv.SerialNumber == "" || !w.announced.claim(key) {
 		return nil
 	}
-	prefix := "inverter_" + sanitizeID(inv.SerialNumber) + "_"
-	label := "Inverter " + inv.SerialNumber + " "
-	sensors := []sensor{
-		{
-			id: prefix + "watts", field: "watts", name: label + "power",
-			deviceClass: classPower, stateClass: stateMeasurement, unit: unitW,
-		},
-		{
-			id: prefix + "wh_today", field: "wh_today", name: label + "energy today",
-			deviceClass: classEnergy, stateClass: stateTotalIncreasing, unit: unitWh,
-		},
-		{
-			id: prefix + "dc_voltage", field: "dc_voltage", name: label + "DC voltage",
-			deviceClass: classVoltage, stateClass: stateMeasurement, unit: unitVolt, diagnostic: true,
-		},
-		{
-			id: prefix + "dc_current", field: "dc_current", name: label + "DC current",
-			deviceClass: classCurrent, stateClass: stateMeasurement, unit: unitAmpere, diagnostic: true,
-		},
-		{
-			id: prefix + "ac_voltage", field: "ac_voltage", name: label + "AC voltage",
-			deviceClass: classVoltage, stateClass: stateMeasurement, unit: unitVolt, diagnostic: true,
-		},
-		{
-			id: prefix + "ac_frequency", field: "ac_frequency", name: label + "AC frequency",
-			deviceClass: classFrequency, stateClass: stateMeasurement, unit: unitHertz, diagnostic: true,
-		},
-		{
-			id: prefix + "temperature_c", field: "temperature_c", name: label + "temperature",
-			deviceClass: classTemperature, stateClass: stateMeasurement, unit: unitCelsius, diagnostic: true,
-		},
-		{
-			id: prefix + "rssi", field: "rssi", name: label + "signal",
-			deviceClass: classSignal, stateClass: stateMeasurement, diagnostic: true,
-		},
-	}
+	sensors := inverterSensors(inv.SerialNumber, d.Gateway.InverterMetrics)
 	if err := w.client.publishDiscovery(
-		ctx, solarNodeID(d.EnvoySerial), solarDevice(d.EnvoySerial), topic, sensors,
+		ctx, solarNodeID(d.Gateway.Serial), solarDevice(d.Gateway), topic, sensors,
 	); err != nil {
 		w.announced.release(key)
 		return err
@@ -199,16 +165,69 @@ func (w *SolarWriter) announceInverter(
 	return nil
 }
 
-func solarNodeID(envoySerial string) string {
-	return sanitizeID("meterlogger_solar_" + envoySerial)
+// inverterSensors returns the sensors for the metrics the gateway provides.
+func inverterSensors(serial string, metrics []domain.InverterMetric) []sensor {
+	available := []struct {
+		metric domain.InverterMetric
+		sensor sensor
+	}{
+		{domain.MetricPower, sensor{
+			field: "watts", name: "power",
+			deviceClass: classPower, stateClass: stateMeasurement, unit: unitW,
+		}},
+		{domain.MetricEnergyToday, sensor{
+			field: "wh_today", name: "energy today",
+			deviceClass: classEnergy, stateClass: stateTotalIncreasing, unit: unitWh,
+		}},
+		{domain.MetricDCVoltage, sensor{
+			field: "dc_voltage", name: "DC voltage",
+			deviceClass: classVoltage, stateClass: stateMeasurement, unit: unitVolt, diagnostic: true,
+		}},
+		{domain.MetricDCCurrent, sensor{
+			field: "dc_current", name: "DC current",
+			deviceClass: classCurrent, stateClass: stateMeasurement, unit: unitAmpere, diagnostic: true,
+		}},
+		{domain.MetricACVoltage, sensor{
+			field: "ac_voltage", name: "AC voltage",
+			deviceClass: classVoltage, stateClass: stateMeasurement, unit: unitVolt, diagnostic: true,
+		}},
+		{domain.MetricACFrequency, sensor{
+			field: "ac_frequency", name: "AC frequency",
+			deviceClass: classFrequency, stateClass: stateMeasurement, unit: unitHertz, diagnostic: true,
+		}},
+		{domain.MetricTemperature, sensor{
+			field: "temperature_c", name: "temperature",
+			deviceClass: classTemperature, stateClass: stateMeasurement, unit: unitCelsius, diagnostic: true,
+		}},
+		{domain.MetricSignal, sensor{
+			field: "rssi", name: "signal",
+			deviceClass: classSignal, stateClass: stateMeasurement, diagnostic: true,
+		}},
+	}
+
+	var sensors []sensor
+	for _, a := range available {
+		if !slices.Contains(metrics, a.metric) {
+			continue
+		}
+		s := a.sensor
+		s.id = "inverter_" + sanitizeID(serial) + "_" + s.field
+		s.name = "Inverter " + serial + " " + s.name
+		sensors = append(sensors, s)
+	}
+	return sensors
 }
 
-func solarDevice(envoySerial string) deviceInfo {
+func solarNodeID(gatewaySerial string) string {
+	return sanitizeID("meterlogger_solar_" + gatewaySerial)
+}
+
+func solarDevice(g domain.SolarGateway) deviceInfo {
 	return deviceInfo{
-		Identifiers:  []string{solarNodeID(envoySerial)},
-		Name:         "Enphase Envoy " + envoySerial,
-		Manufacturer: "Enphase",
-		Model:        "Envoy",
+		Identifiers:  []string{solarNodeID(g.Serial)},
+		Name:         g.Manufacturer + " " + g.Model + " " + g.Serial,
+		Manufacturer: g.Manufacturer,
+		Model:        g.Model,
 	}
 }
 

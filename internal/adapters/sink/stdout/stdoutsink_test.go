@@ -75,16 +75,16 @@ func TestStoreThermalReading(t *testing.T) {
 	}
 }
 
-func TestStoreEnvoySolarData(t *testing.T) {
+func TestStoreSolarData(t *testing.T) {
 	store := newTestStore()
-	data := domain.EnvoySolarData{
+	data := domain.SolarData{
 		ProductionWh: 5000,
 		Watt:         250.0,
 		PanelCount:   10,
 	}
-	err := store.StoreEnvoySolarData(context.Background(), data)
+	err := store.StoreSolarData(context.Background(), data)
 	if err != nil {
-		t.Errorf("StoreEnvoySolarData() unexpected error: %v", err)
+		t.Errorf("StoreSolarData() unexpected error: %v", err)
 	}
 }
 
@@ -114,8 +114,8 @@ func TestStdoutStore_AllMethods(t *testing.T) {
 	if err := s.StoreThermalReading(ctx, domain.ThermalReading{CapturedAt: time.Now()}); err != nil {
 		t.Errorf("StoreThermalReading: %v", err)
 	}
-	if err := s.StoreEnvoySolarData(ctx, domain.EnvoySolarData{}); err != nil {
-		t.Errorf("StoreEnvoySolarData: %v", err)
+	if err := s.StoreSolarData(ctx, domain.SolarData{}); err != nil {
+		t.Errorf("StoreSolarData: %v", err)
 	}
 	if err := s.StoreBoxStatus(ctx, domain.DucoBoxStatus{}); err != nil {
 		t.Errorf("StoreBoxStatus: %v", err)

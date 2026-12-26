@@ -12,7 +12,7 @@ import (
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
-func TestSolarStore_StoreEnvoySolarData(t *testing.T) {
+func TestSolarStore_StoreSolarData(t *testing.T) {
 	db, mock := testDB(t)
 	expectMigrationAppliedAt(mock, "clickhouse_solar_solar", 2)
 
@@ -21,9 +21,9 @@ func TestSolarStore_StoreEnvoySolarData(t *testing.T) {
 		t.Fatalf("NewSolarStore: %v", storeErr)
 	}
 
-	data := domain.EnvoySolarData{
+	data := domain.SolarData{
 		ReadingTime:  time.Now(),
-		EnvoySerial:  "env1",
+		Gateway:      domain.SolarGateway{Serial: "env1"},
 		ProductionWh: 5000,
 		Watt:         300,
 		PanelCount:   10,
@@ -36,8 +36,8 @@ func TestSolarStore_StoreEnvoySolarData(t *testing.T) {
 			},
 		},
 	}
-	if writeErr := store.StoreEnvoySolarData(context.Background(), data); writeErr != nil {
-		t.Errorf("StoreEnvoySolarData: %v", writeErr)
+	if writeErr := store.StoreSolarData(context.Background(), data); writeErr != nil {
+		t.Errorf("StoreSolarData: %v", writeErr)
 	}
 
 	// Buffered, no exec yet
@@ -51,14 +51,14 @@ func TestSolarStore_StoreEnvoySolarData(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectPrepare("INSERT INTO solar")
 	mock.ExpectExec("INSERT INTO solar").
-		WithArgs(data.ReadingTime, data.EnvoySerial, data.ProductionWh, data.Watt, data.PanelCount).
+		WithArgs(data.ReadingTime, data.Gateway.Serial, data.ProductionWh, data.Watt, data.PanelCount).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 	mock.ExpectBegin()
 	mock.ExpectPrepare("INSERT INTO solar_inverters")
 	mock.ExpectExec("INSERT INTO solar_inverters").
 		WithArgs(
-			inv.ReportTime, data.EnvoySerial, inv.SerialNumber, inv.Chaneid,
+			inv.ReportTime, data.Gateway.Serial, inv.SerialNumber, inv.Chaneid,
 			inv.Operating, inv.Communicating, inv.Producing,
 			inv.Phase, inv.LastReportedWatts, inv.MaxReportWatts,
 			"", inv.DCVoltage, inv.DCCurrent, inv.ACVoltage, inv.ACCurrent, inv.ACFrequency,
@@ -106,10 +106,10 @@ func TestSolarStore_InverterError(t *testing.T) {
 		t.Fatalf("NewSolarStore: %v", storeErr)
 	}
 
-	_ = store.StoreEnvoySolarData(
-		context.Background(), domain.EnvoySolarData{
+	_ = store.StoreSolarData(
+		context.Background(), domain.SolarData{
 			ReadingTime: time.Now(),
-			EnvoySerial: "env1",
+			Gateway:     domain.SolarGateway{Serial: "env1"},
 			Inverters: []domain.InverterDetails{
 				{SerialNumber: "inv1", ReportTime: time.Now()},
 			},
@@ -155,7 +155,7 @@ func TestSolarStore_CloseFlushesPending(t *testing.T) {
 		t.Fatalf("NewSolarStore: %v", storeErr)
 	}
 
-	_ = store.StoreEnvoySolarData(context.Background(), domain.EnvoySolarData{ReadingTime: time.Now()})
+	_ = store.StoreSolarData(context.Background(), domain.SolarData{ReadingTime: time.Now()})
 
 	mock.ExpectBegin()
 	mock.ExpectPrepare("INSERT INTO solar")

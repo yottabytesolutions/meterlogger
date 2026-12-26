@@ -8,7 +8,7 @@ import (
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
-// SolarStore implements domain.EnvoySolarRepository.
+// SolarStore implements domain.SolarRepository.
 type SolarStore struct {
 	db             *DB
 	table          string
@@ -41,11 +41,11 @@ func NewSolarStore(ctx context.Context, db *DB, table string, logger *slog.Logge
 	}, nil
 }
 
-// StoreEnvoySolarData inserts solar data and inverter details.
-func (s *SolarStore) StoreEnvoySolarData(ctx context.Context, d domain.EnvoySolarData) error {
+// StoreSolarData inserts solar data and inverter details.
+func (s *SolarStore) StoreSolarData(ctx context.Context, d domain.SolarData) error {
 	_, err := s.db.db.ExecContext(
 		ctx, s.insert,
-		d.ReadingTime, d.EnvoySerial, d.ProductionWh, d.Watt, d.PanelCount,
+		d.ReadingTime, d.Gateway.Serial, d.ProductionWh, d.Watt, d.PanelCount,
 	)
 	if err != nil {
 		s.logger.ErrorContext(ctx, s.db.dialect.name+": store solar failed",
@@ -56,7 +56,7 @@ func (s *SolarStore) StoreEnvoySolarData(ctx context.Context, d domain.EnvoySola
 	for _, inv := range d.Inverters {
 		_, invErr := s.db.db.ExecContext(
 			ctx, s.insertInverter,
-			inv.ReportTime, d.EnvoySerial, inv.SerialNumber, inv.Chaneid,
+			inv.ReportTime, d.Gateway.Serial, inv.SerialNumber, inv.Chaneid,
 			inv.Operating, inv.Communicating, inv.Producing,
 			inv.Phase, inv.LastReportedWatts, inv.MaxReportWatts,
 			strings.Join(inv.DeviceStatus, ","),

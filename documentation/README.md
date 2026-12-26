@@ -23,7 +23,7 @@ providing fault isolation and visible restarts. See [deployment.md](./deployment
 | `heat`        | M-Bus or optical (serial) | USB-to-M-Bus converter or IR read head |
 | `grid`        | DSMR P1 (NL, BE, LU, AT) or SML (serial) | USB-to-P1 cable or IR read head |
 
-| `solar`       | Enphase Envoy HTTP API | LAN / WiFi             |
+| `solar`       | Enphase Envoy HTTP API or APsystems ECU web interface | LAN / WiFi |
 | `ventilation` | DucoBox HTTP API       | LAN / WiFi             |
 
 ## Supported sinks
@@ -56,6 +56,7 @@ internal/
       kamstrup/         ← Kamstrup KMP optical reader
       multical401/      ← Multical 401/66C optical reader
       enphase/          ← Enphase Envoy HTTP reader
+      apsystems/        ← APsystems ECU web interface reader
       ducobox/          ← DucoBox HTTP reader
     sink/
       qdb/              ← QuestDB sink

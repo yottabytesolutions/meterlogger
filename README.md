@@ -27,7 +27,7 @@ for each meter type you want to read.
 | `heat`        | M-Bus (EN 13757) or optical (Kamstrup KMP, Multical 401/66C) | USB M-Bus adapter or IR read head |
 | `grid`        | DSMR P1 smart meter (NL, BE Fluvius, LU Smarty, AT Sagemcom T210-D) or German SML meter via IR read head, plus gas, water and thermal meter readings via the P1 M-Bus channels when enabled | USB-to-P1 serial cable or IR read head |
 
-| `solar`       | Enphase Envoy HTTP API    | Local network               |
+| `solar`       | Enphase Envoy HTTP API or APsystems ECU web interface | Local network |
 | `ventilation` | DucoBox HTTP API          | Local network               |
 
 ## Supported sinks

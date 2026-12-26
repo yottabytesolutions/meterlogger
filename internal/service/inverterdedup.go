@@ -36,16 +36,24 @@ func newInverterDeduplicator() *inverterDeduplicator {
 // caller's slice backing array is left untouched. An inverter with a zero
 // ReportTime is treated as a report at the zero instant: written once on first
 // sight, then suppressed until a real report arrives.
-func (d *inverterDeduplicator) filter(data domain.EnvoySolarData) domain.EnvoySolarData {
+//
+// Call markStored once the result is stored. Until then the same rows pass
+// again, so a failed store is retried on the next poll.
+func (d *inverterDeduplicator) filter(data domain.SolarData) domain.SolarData {
 	fresh := make([]domain.InverterDetails, 0, len(data.Inverters))
 	for _, inv := range data.Inverters {
 		last, seen := d.lastReport[inv.SerialNumber]
 		if seen && !inv.ReportTime.After(last) {
 			continue
 		}
-		d.lastReport[inv.SerialNumber] = inv.ReportTime
 		fresh = append(fresh, inv)
 	}
 	data.Inverters = fresh
 	return data
+}
+
+func (d *inverterDeduplicator) markStored(inverters []domain.InverterDetails) {
+	for _, inv := range inverters {
+		d.lastReport[inv.SerialNumber] = inv.ReportTime
+	}
 }

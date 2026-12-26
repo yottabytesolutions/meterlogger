@@ -119,7 +119,7 @@ func newSQLStores(ctx context.Context, t *testing.T, db *sqlsink.DB, c sqlSinkCt
 type sinkStores struct {
 	heat  domain.HeatMeterRepository
 	grid  domain.GridTelegramRepository
-	solar domain.EnvoySolarRepository
+	solar domain.SolarRepository
 	duco  domain.DucoRepository
 }
 
@@ -133,8 +133,8 @@ func storeFlushClose(ctx context.Context, t *testing.T, s sinkStores) {
 	if err := s.grid.StoreGridTelegram(ctx, gridTelegram()); err != nil {
 		t.Fatalf("StoreGridTelegram: %v", err)
 	}
-	if err := s.solar.StoreEnvoySolarData(ctx, solarData()); err != nil {
-		t.Fatalf("StoreEnvoySolarData: %v", err)
+	if err := s.solar.StoreSolarData(ctx, solarData()); err != nil {
+		t.Fatalf("StoreSolarData: %v", err)
 	}
 	if err := s.duco.StoreBoxStatus(ctx, ducoBoxStatus()); err != nil {
 		t.Fatalf("StoreBoxStatus: %v", err)
@@ -192,10 +192,10 @@ func gridTelegram() domain.GridTelegram {
 	}
 }
 
-func solarData() domain.EnvoySolarData {
+func solarData() domain.SolarData {
 	ts := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
-	return domain.EnvoySolarData{
-		ReadingTime: ts, ProductionWh: 123.4, Watt: 567.8, PanelCount: 10, EnvoySerial: "e1",
+	return domain.SolarData{
+		ReadingTime: ts, ProductionWh: 123.4, Watt: 567.8, PanelCount: 10, Gateway: domain.SolarGateway{Serial: "e1"},
 		Inverters: []domain.InverterDetails{{
 			SerialNumber: "inv1", Chaneid: 3, Producing: true, Operating: true,
 			Phase: "L1", Communicating: false, ReportTime: ts.Add(time.Minute),

@@ -66,10 +66,10 @@ func (s *Store) StoreThermalReading(ctx context.Context, r domain.ThermalReading
 	return nil
 }
 
-// StoreEnvoySolarData logs solar data to stdout.
-func (s *Store) StoreEnvoySolarData(ctx context.Context, d domain.EnvoySolarData) error {
+// StoreSolarData logs solar data to stdout.
+func (s *Store) StoreSolarData(ctx context.Context, d domain.SolarData) error {
 	s.logger.DebugContext(ctx, "solar data received",
-		slog.String("serial", d.EnvoySerial),
+		slog.String("serial", d.Gateway.Serial),
 		slog.Float64("watt", d.Watt),
 	)
 	return nil

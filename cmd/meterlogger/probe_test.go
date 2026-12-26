@@ -66,39 +66,6 @@ func TestProbe_NotConfigured(t *testing.T) {
 	}
 }
 
-func TestMissingEnphaseFields(t *testing.T) {
-	tests := []struct {
-		name string
-		cfg  config.EnphaseConfig
-		want []string
-	}{
-		{"all empty", config.EnphaseConfig{}, []string{"EnvoyURL", "User", "Password", "Serial"}},
-		{
-			"all set",
-			config.EnphaseConfig{EnvoyURL: "http://envoy", User: "u", Password: "p", Serial: "s"},
-			nil,
-		},
-		{
-			"serial missing",
-			config.EnphaseConfig{EnvoyURL: "http://envoy", User: "u", Password: "p"},
-			[]string{"Serial"},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := missingEnphaseFields(tt.cfg)
-			if len(got) != len(tt.want) {
-				t.Fatalf("missingEnphaseFields() = %v, want %v", got, tt.want)
-			}
-			for i := range tt.want {
-				if got[i] != tt.want[i] {
-					t.Errorf("missingEnphaseFields()[%d] = %q, want %q", i, got[i], tt.want[i])
-				}
-			}
-		})
-	}
-}
-
 // fakeGridTelegramReader implements domain.GridTelegramReader for tests. It
 // mirrors the real reader's contract: the telegram channel is closed when
 // ReadGridTelegrams returns.

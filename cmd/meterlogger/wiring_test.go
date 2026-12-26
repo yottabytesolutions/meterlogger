@@ -350,3 +350,14 @@ func TestValidateConfig_ExitsOnInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestNewSolarReader_CoversEverySource(t *testing.T) {
+	for _, source := range (config.Config{}).SolarSources() {
+		if reader, err := newSolarReader(source.Name, testLogger()); err != nil || reader == nil {
+			t.Errorf("%s: reader = %v, error = %v", source.Name, reader, err)
+		}
+	}
+	if _, err := newSolarReader("unknown", testLogger()); err == nil {
+		t.Error("unknown gateway: want an error")
+	}
+}

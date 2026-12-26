@@ -67,6 +67,18 @@ Follow the same pattern as existing sources (`gridmeter`, `enphase`, `serialmbus
 5. Add its config section and validation in `internal/config/`, wire it in
    `cmd/meterlogger/source_<name>.go`, and register the `--source` flag value.
 
+## Adding a solar gateway
+
+All solar brands share the `solar` source, `domain.SolarReader` and the sinks. For a new brand:
+
+1. Implement `domain.SolarReader` in `internal/adapters/source/<name>/`. Declare what the gateway
+   measures in `SolarGateway.InverterMetrics`; sinks use that instead of checking the brand.
+2. Add its config section with a `solarSource()` method and list it in `SolarSources()` in
+   `internal/config/solar.go`.
+3. Add a case to `newSolarReader` in `cmd/meterlogger/source_solar.go`. A test fails if it is missing.
+
+Do not check for a brand anywhere else.
+
 ## Code style
 
 - **No global variables** except `processKiller` in `internal/service/kill.go` (test seam).

@@ -350,7 +350,7 @@ func TestEnsureToken_ExpiringToken_RefreshSucceeds(t *testing.T) {
 	}
 }
 
-func TestReadEnvoySolarData_EnsureTokenFails(t *testing.T) {
+func TestReadSolarData_EnsureTokenFails(t *testing.T) {
 	server := httptest.NewServer(
 		http.HandlerFunc(
 			func(w http.ResponseWriter, _ *http.Request) {
@@ -367,7 +367,7 @@ func TestReadEnvoySolarData_EnsureTokenFails(t *testing.T) {
 		token:  nil,
 	}
 
-	if _, err := reader.ReadEnvoySolarData(context.Background()); err == nil {
-		t.Error("ReadEnvoySolarData() should return error when ensureToken fails")
+	if _, err := reader.ReadSolarData(context.Background()); err == nil {
+		t.Error("ReadSolarData() should return error when ensureToken fails")
 	}
 }

@@ -12,12 +12,12 @@ import (
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
-// SolarStore implements domain.EnvoySolarRepository for ClickHouse.
+// SolarStore implements domain.SolarRepository for ClickHouse.
 type SolarStore struct {
 	db     *DB
 	table  string
 	logger *slog.Logger
-	main   batchBuffer[domain.EnvoySolarData]
+	main   batchBuffer[domain.SolarData]
 	invs   batchBuffer[solarInverterRow]
 }
 
@@ -37,11 +37,11 @@ func NewSolarStore(ctx context.Context, db *DB, table string, logger *slog.Logge
 	return &SolarStore{db: db, table: table, logger: logger}, nil
 }
 
-// StoreEnvoySolarData buffers solar data for ClickHouse.
-func (s *SolarStore) StoreEnvoySolarData(ctx context.Context, d domain.EnvoySolarData) error {
+// StoreSolarData buffers solar data for ClickHouse.
+func (s *SolarStore) StoreSolarData(ctx context.Context, d domain.SolarData) error {
 	warnDropped(ctx, s.logger, s.table, s.main.add(d))
 	for _, inv := range d.Inverters {
-		warnDropped(ctx, s.logger, s.table+"_inverters", s.invs.add(solarInverterRow{d.EnvoySerial, inv}))
+		warnDropped(ctx, s.logger, s.table+"_inverters", s.invs.add(solarInverterRow{d.Gateway.Serial, inv}))
 	}
 	return nil
 }
@@ -57,7 +57,7 @@ func (s *SolarStore) Flush(ctx context.Context) error {
 }
 
 // Table names come from config, not user input.
-func (s *SolarStore) insertMainRows(ctx context.Context, tx *sql.Tx, rows []domain.EnvoySolarData) error {
+func (s *SolarStore) insertMainRows(ctx context.Context, tx *sql.Tx, rows []domain.SolarData) error {
 	stmt, err := tx.PrepareContext(
 		ctx, fmt.Sprintf(
 			`INSERT INTO %s (ts, envoy_serial, production_wh, watt, panel_count) VALUES (?,?,?,?,?)`,
@@ -70,7 +70,7 @@ func (s *SolarStore) insertMainRows(ctx context.Context, tx *sql.Tx, rows []doma
 	defer func() { _ = stmt.Close() }()
 
 	for _, d := range rows {
-		_, execErr := stmt.ExecContext(ctx, d.ReadingTime, d.EnvoySerial, d.ProductionWh, d.Watt, d.PanelCount)
+		_, execErr := stmt.ExecContext(ctx, d.ReadingTime, d.Gateway.Serial, d.ProductionWh, d.Watt, d.PanelCount)
 		if execErr != nil {
 			return fmt.Errorf("exec solar batch insert: %w", execErr)
 		}

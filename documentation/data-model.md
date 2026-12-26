@@ -125,17 +125,24 @@ Water and thermal readings arrive on the same M-Bus subdevice lines as gas and f
 timestamps and deduplication rule. Water must be reported in m3 and thermal in GJ; readings with
 any other unit are skipped with a warning.
 
-### EnvoySolarData
+### SolarData
 
 ```go
 // internal/domain/solar.go
-type EnvoySolarData struct {
+type SolarData struct {
+    Gateway      SolarGateway
     ReadingTime  time.Time
     ProductionWh float64          // Lifetime production (Wh)
     Watt         float64          // Current production (W)
     PanelCount   int              // Number of active micro-inverters
-    EnvoySerial  string
     Inverters    []InverterDetails
+}
+
+type SolarGateway struct {
+    Serial          string           // Stored as envoy_serial / EnvoySerialNumber for every brand
+    Manufacturer    string
+    Model           string
+    InverterMetrics []InverterMetric // What the gateway measures per inverter
 }
 
 type InverterDetails struct {
@@ -150,7 +157,7 @@ type InverterDetails struct {
     LastReportedWatts int
     MaxReportWatts    int
 
-    // Electrical measurements from /ivp/pdm/device_data (base units).
+    // Electrical measurements (base units).
     DCVoltage    float64
     DCCurrent    float64
     ACVoltage    float64
@@ -168,7 +175,7 @@ type InverterDetails struct {
 }
 ```
 
-The electrical fields come from `/ivp/pdm/device_data`, merged per inverter by
+For Enphase, the electrical fields come from `/ivp/pdm/device_data`, merged per inverter by
 serial number. The Envoy reports voltage, current, and frequency as milli-units
 (mV, mA, mHz); the reader converts them to base units (V, A, Hz) and converts
 lifetime joules to watt-hours. These fields are zero when device_data has not
