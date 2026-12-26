@@ -309,7 +309,7 @@ func TestGasWriter_PublishesStateAndDiscovery(t *testing.T) {
 
 func TestSolarWriter_AnnouncesOnlyGatewayMetrics(t *testing.T) {
 	fp := newFakePaho()
-	w := NewSolarWriter(newTestClient(fp, testConfig()), "solar", testLogger())
+	w := NewSolarWriter(newTestClient(fp, testConfig()), "solar", time.Minute, testLogger())
 	err := w.StoreSolarData(context.Background(), domain.SolarData{
 		Gateway: domain.SolarGateway{
 			Serial:          "ECU1",
@@ -331,9 +331,50 @@ func TestSolarWriter_AnnouncesOnlyGatewayMetrics(t *testing.T) {
 	}
 }
 
+func TestSolarWriter_LiveInverterSensorsExpire(t *testing.T) {
+	const (
+		device   = "homeassistant/sensor/meterlogger_solar_ECU1/"
+		inverter = device + "inverter_INV2_"
+	)
+	tests := map[string]struct {
+		scrapeInterval time.Duration
+		topic          string
+		want           any
+	}{
+		"power":                        {time.Minute, inverter + "watts/config", 900.0},
+		"scrape interval not set":      {0, inverter + "watts/config", 900.0},
+		"slower than inverter reports": {time.Hour, inverter + "watts/config", 10800.0},
+		"counter keeps its value":      {time.Minute, inverter + "wh_today/config", nil},
+		"gateway keeps its value":      {time.Minute, device + "watt/config", nil},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			fp := newFakePaho()
+			w := NewSolarWriter(newTestClient(fp, testConfig()), "solar", tt.scrapeInterval, testLogger())
+			err := w.StoreSolarData(context.Background(), domain.SolarData{
+				Gateway: domain.SolarGateway{
+					Serial:          "ECU1",
+					InverterMetrics: []domain.InverterMetric{domain.MetricPower, domain.MetricEnergyToday},
+				},
+				Inverters: []domain.InverterDetails{{SerialNumber: "INV2"}},
+			})
+			if err != nil {
+				t.Fatalf("StoreSolarData: %v", err)
+			}
+			configs := fp.byTopic(tt.topic)
+			if len(configs) != 1 {
+				t.Fatalf("discovery configs = %d, want 1", len(configs))
+			}
+			if got := decodePayload(t, configs[0])["expire_after"]; got != tt.want {
+				t.Errorf("expire_after = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSolarWriter_PublishesSnapshotInvertersAndDiscovery(t *testing.T) {
 	fp := newFakePaho()
-	w := NewSolarWriter(newTestClient(fp, testConfig()), "solar", testLogger())
+	w := NewSolarWriter(newTestClient(fp, testConfig()), "solar", time.Minute, testLogger())
 	data := domain.SolarData{
 		ReadingTime:  time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC),
 		ProductionWh: 1_234_567,

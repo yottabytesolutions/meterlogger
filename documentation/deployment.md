@@ -444,6 +444,9 @@ side. MeterLogger publishes retained MQTT discovery config messages, so Home Ass
   power (W), voltage, current, temperatures, CO2, humidity, and the gas counter (m³).
 - Availability tracking: all sensors go unavailable when meterlogger stops or loses the broker,
   via a retained last-will message on `<TopicPrefix>/status`.
+- Expiry for solar inverters, which go offline after dark: their live sensors (power, voltage,
+  temperature) become unavailable after three missed reports, which is 15 minutes, or three scrape
+  intervals if `ScrapeInterval` is longer than 5 minutes. Energy counters keep their last value.
 
 The grid energy counters, gas counter, and solar production sensor use
 `state_class: total_increasing` with energy/gas device classes, so they can be selected directly

@@ -11,19 +11,36 @@ import (
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
+// Microinverters report every five minutes and go offline after dark. Their
+// live sensors expire after a few missed reports instead of keeping the last
+// value all night.
+const (
+	inverterReportInterval = 5 * time.Minute
+	missedInverterReports  = 3
+)
+
 // SolarWriter implements domain.SolarRepository over MQTT.
 type SolarWriter struct {
-	client      *Client
-	measurement string
-	logger      *slog.Logger
-	announced   *onceRegistry
+	client         *Client
+	measurement    string
+	logger         *slog.Logger
+	announced      *onceRegistry
+	inverterExpiry time.Duration
 }
 
 // NewSolarWriter creates a solar snapshot writer. The gateway snapshot is
 // published on <TopicPrefix>/<measurement>; each microinverter on
 // <TopicPrefix>/<measurement>_inverters/<inverter_serial>.
-func NewSolarWriter(client *Client, measurement string, logger *slog.Logger) *SolarWriter {
-	return &SolarWriter{client: client, measurement: measurement, logger: logger, announced: newOnceRegistry()}
+func NewSolarWriter(
+	client *Client, measurement string, scrapeInterval time.Duration, logger *slog.Logger,
+) *SolarWriter {
+	return &SolarWriter{
+		client:         client,
+		measurement:    measurement,
+		logger:         logger,
+		announced:      newOnceRegistry(),
+		inverterExpiry: missedInverterReports * max(scrapeInterval, inverterReportInterval),
+	}
 }
 
 // solarPayload is the flat JSON state message for one gateway snapshot. Field
@@ -155,7 +172,7 @@ func (w *SolarWriter) announceInverter(
 	if inv.SerialNumber == "" || !w.announced.claim(key) {
 		return nil
 	}
-	sensors := inverterSensors(inv.SerialNumber, d.Gateway.InverterMetrics)
+	sensors := inverterSensors(inv.SerialNumber, d.Gateway.InverterMetrics, w.inverterExpiry)
 	if err := w.client.publishDiscovery(
 		ctx, solarNodeID(d.Gateway.Serial), solarDevice(d.Gateway), topic, sensors,
 	); err != nil {
@@ -166,7 +183,8 @@ func (w *SolarWriter) announceInverter(
 }
 
 // inverterSensors returns the sensors for the metrics the gateway provides.
-func inverterSensors(serial string, metrics []domain.InverterMetric) []sensor {
+// Counters do not expire: their last value stays correct.
+func inverterSensors(serial string, metrics []domain.InverterMetric, expiry time.Duration) []sensor {
 	available := []struct {
 		metric domain.InverterMetric
 		sensor sensor
@@ -213,6 +231,9 @@ func inverterSensors(serial string, metrics []domain.InverterMetric) []sensor {
 		s := a.sensor
 		s.id = "inverter_" + sanitizeID(serial) + "_" + s.field
 		s.name = "Inverter " + serial + " " + s.name
+		if s.stateClass == stateMeasurement {
+			s.expireAfter = expiry
+		}
 		sensors = append(sensors, s)
 	}
 	return sensors
