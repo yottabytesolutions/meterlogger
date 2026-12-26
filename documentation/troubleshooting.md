@@ -182,7 +182,7 @@ no sources enabled in configuration; set Enabled: true for at least one source o
   `QuestDB.Enabled` no longer defaults to `true` - every sink must be explicitly enabled. See
   [configuration.md - Enabling and disabling sinks](./configuration.md#enabling-and-disabling-sinks).
 - **No sources enabled**: none of `Heat.Enabled`, `Grid.Enabled`, `Enphase.Enabled`,
-  `Ventilation.Enabled` is `true`, and no `--source` flag was passed. Either set the relevant
+  `APsystems.Enabled`, `Ventilation.Enabled` is `true`, and no `--source` flag was passed. Either set the relevant
   `Enabled: true` in the config, or pass `--source heat|grid|solar|ventilation` explicitly. Per the
   one-container-per-source model, `--source` selects which already-enabled source actually runs -
   see [deployment.md - Container isolation model](./deployment.md#container-isolation-model).

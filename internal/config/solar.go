@@ -8,7 +8,8 @@ import (
 
 // Solar gateway names, equal to their configuration section.
 const (
-	SolarEnphase = "Enphase"
+	SolarEnphase   = "Enphase"
+	SolarAPsystems = "APsystems"
 )
 
 // SolarSource is the brand-independent view of one solar gateway section.
@@ -26,6 +27,7 @@ type SolarSource struct {
 func (c Config) SolarSources() []SolarSource {
 	return []SolarSource{
 		c.Enphase.solarSource(),
+		c.APsystems.solarSource(),
 	}
 }
 
@@ -52,6 +54,20 @@ func (c EnphaseConfig) solarSource() SolarSource {
 			check{c.User == "", "User is empty"},
 			check{c.Password == "", "Password is empty"},
 			check{c.Serial == "", "Serial is empty"},
+		),
+	}
+}
+
+func (c APsystemsConfig) solarSource() SolarSource {
+	return SolarSource{
+		Name:           SolarAPsystems,
+		Enabled:        c.Enabled,
+		Measurement:    c.Measurement,
+		ScrapeInterval: c.ScrapeInterval,
+		Problems: problems(
+			check{c.ECUURL == "", "ECUURL is empty"},
+			check{c.Measurement == "", "Measurement is empty"},
+			check{c.ScrapeInterval <= 0, "ScrapeInterval is not positive"},
 		),
 	}
 }

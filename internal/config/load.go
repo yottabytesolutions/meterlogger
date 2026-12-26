@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/viper"
 
@@ -81,6 +82,11 @@ func setSourceDefaults() {
 	viper.SetDefault("Grid.Gas.Measurement", "gas_meter")
 	viper.SetDefault("Grid.Water.Measurement", "water_meter")
 	viper.SetDefault("Grid.Thermal.Measurement", "thermal_meter")
+
+	// The ECU refreshes every 5 minutes; polling each minute keeps the delay
+	// low and the service drops rows that did not change.
+	viper.SetDefault("APsystems.Measurement", "solar")
+	viper.SetDefault("APsystems.ScrapeInterval", time.Minute)
 
 	// The fixed authentication key used by all Luxembourgish Smarty meters.
 	// Austrian users override it with the GAK from their grid operator.

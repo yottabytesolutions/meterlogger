@@ -282,6 +282,16 @@ Enphase:
   Serial: 122140012345         # Envoy gateway serial number
   ScrapeInterval: 5m
 
+# ── Solar (APsystems ECU web interface) ────────────────────
+# Alternative to Enphase, enable only one of the two. No login is needed. The
+# ECU interface language must be English. One inverter row is written per
+# channel (panel), with the serial number suffixed -A, -B, and so on.
+APsystems:
+  Enabled: false
+  Measurement: solar
+  ECUURL: http://192.168.1.50
+  ScrapeInterval: 1m # the ECU refreshes every 5 minutes; unchanged rows are skipped
+
 # ── Ventilation (DucoBox HTTP API) ─────────────────────────
 Ventilation:
   Enabled: false               # disable if no DucoBox is present
@@ -561,6 +571,17 @@ See [data-model.md](./data-model.md#water_meter-configurable-name) for the table
 | `Enphase.Serial`         | string   | Envoy gateway serial (printed on device) |
 | `Enphase.ScrapeInterval` | duration | 5m is a sensible default                 |
 | `Enphase.Measurement`    | string   | Table name in all enabled sinks          |
+
+### Solar (APsystems)
+
+An alternative to Enphase for the `solar` source. Enabling both is a configuration error.
+
+| Key                        | Type     | Default | Notes                                       |
+|----------------------------|----------|---------|---------------------------------------------|
+| `APsystems.Enabled`        | bool     | `false` | Set `true` to activate                      |
+| `APsystems.ECUURL`         | string   |         | Base URL of the ECU, e.g. `http://10.0.0.5` |
+| `APsystems.ScrapeInterval` | duration | `1m`    | The ECU itself refreshes every 5 minutes    |
+| `APsystems.Measurement`    | string   | `solar` | Table name in all enabled sinks             |
 
 ### Ventilation (DucoBox)
 

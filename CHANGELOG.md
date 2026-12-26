@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- APsystems ECU support for the `solar` source: system power, lifetime production and
+  per-channel power, AC voltage, frequency and temperature, read from the ECU's local web
+  interface. Verified on an ECU-3 with software V4.1. Configure it in the new `APsystems`
+  section; it replaces `Enphase` in a process, the two cannot be combined.
+
 ### Changed
 - `probe --source solar` prints the gateway serial as `Gateway.Serial` instead of
   `EnvoySerial`, next to the manufacturer, model and available inverter metrics. Database

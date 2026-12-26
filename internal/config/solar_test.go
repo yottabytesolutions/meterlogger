@@ -6,8 +6,11 @@ import (
 	"time"
 )
 
+const testECUURL = "http://ecu"
+
 func TestSolarSource_SelectsEnabledGateway(t *testing.T) {
 	enphase := EnphaseConfig{Enabled: true, Measurement: "envoy", ScrapeInterval: time.Hour}
+	apsystems := APsystemsConfig{Enabled: true, Measurement: "ecu", ScrapeInterval: time.Minute}
 	tests := []struct {
 		name string
 		cfg  Config
@@ -18,6 +21,11 @@ func TestSolarSource_SelectsEnabledGateway(t *testing.T) {
 			"enphase",
 			Config{Enphase: enphase},
 			SolarSource{Name: SolarEnphase, Enabled: true, Measurement: "envoy", ScrapeInterval: time.Hour},
+		},
+		{
+			"apsystems",
+			Config{APsystems: apsystems},
+			SolarSource{Name: SolarAPsystems, Enabled: true, Measurement: "ecu", ScrapeInterval: time.Minute},
 		},
 	}
 	for _, tt := range tests {
@@ -33,6 +41,7 @@ func TestSolarSource_SelectsEnabledGateway(t *testing.T) {
 
 func TestSolarFieldErrors(t *testing.T) {
 	enphase := EnphaseConfig{Enabled: true, EnvoyURL: "http://envoy", User: "u", Password: "p", Serial: "s"}
+	apsystems := APsystemsConfig{Enabled: true, ECUURL: testECUURL, Measurement: "solar", ScrapeInterval: time.Minute}
 	tests := []struct {
 		name string
 		cfg  Config
@@ -40,11 +49,20 @@ func TestSolarFieldErrors(t *testing.T) {
 	}{
 		{"disabled sections are not checked", Config{}, nil},
 		{"enphase valid", Config{Enphase: enphase}, nil},
+		{"apsystems valid", Config{APsystems: apsystems}, nil},
 		{"enphase empty", Config{Enphase: EnphaseConfig{Enabled: true}}, []string{
 			"solar (enphase) source enabled but EnvoyURL is empty",
 			"solar (enphase) source enabled but User is empty",
 			"solar (enphase) source enabled but Password is empty",
 			"solar (enphase) source enabled but Serial is empty",
+		}},
+		{"apsystems empty", Config{APsystems: APsystemsConfig{Enabled: true}}, []string{
+			"solar (apsystems) source enabled but ECUURL is empty",
+			"solar (apsystems) source enabled but Measurement is empty",
+			"solar (apsystems) source enabled but ScrapeInterval is not positive",
+		}},
+		{"two gateways", Config{Enphase: enphase, APsystems: apsystems}, []string{
+			"multiple solar gateways enabled (Enphase, APsystems); enable only one",
 		}},
 	}
 	for _, tt := range tests {

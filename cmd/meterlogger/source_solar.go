@@ -11,6 +11,7 @@ import (
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/multisink"
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/qdb"
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/sqlsink"
+	"github.com/yottabytesolutions/meterlogger/internal/adapters/source/apsystems"
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/source/enphase"
 	"github.com/yottabytesolutions/meterlogger/internal/config"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
@@ -45,15 +46,18 @@ func buildSolarSinks(
 //
 //nolint:ireturn // factory selects between reader implementations behind the domain port
 func newSolarReader(gateway string, l *slog.Logger) (domain.SolarReader, error) {
-	if gateway != config.SolarEnphase {
-		return nil, fmt.Errorf("no reader for solar gateway %q", gateway)
+	switch gateway {
+	case config.SolarEnphase:
+		return enphase.NewEnvoyReader(enphase.Config{
+			EnvoyURL: cfg.Enphase.EnvoyURL,
+			User:     cfg.Enphase.User,
+			Password: cfg.Enphase.Password,
+			Serial:   cfg.Enphase.Serial,
+		}, l), nil
+	case config.SolarAPsystems:
+		return apsystems.NewECUReader(cfg.APsystems.ECUURL, l), nil
 	}
-	return enphase.NewEnvoyReader(enphase.Config{
-		EnvoyURL: cfg.Enphase.EnvoyURL,
-		User:     cfg.Enphase.User,
-		Password: cfg.Enphase.Password,
-		Serial:   cfg.Enphase.Serial,
-	}, l), nil
+	return nil, fmt.Errorf("no reader for solar gateway %q", gateway)
 }
 
 func runSolarMeter(

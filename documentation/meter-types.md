@@ -432,6 +432,29 @@ sequenceDiagram
 
 ---
 
+## Solar meter (APsystems ECU)
+
+The ECU collects data from APsystems microinverters. This adapter scrapes its local web interface,
+which needs no login. Verified on an ECU-3 with software V4.1 and dual-channel YC500 inverters.
+Models without this web interface are not supported.
+
+| Page                          | Values                                                          |
+|-------------------------------|-----------------------------------------------------------------|
+| `GET /index.php/home`         | ECU ID, lifetime kWh, system power, inverters online, time zone |
+| `GET /index.php/realtimedata` | Power, AC voltage, frequency, temperature, report time          |
+
+- Only these two read-only pages are requested.
+- The interface language must be English. In another language the read fails with an error that says so.
+- Each inverter channel becomes one inverter row, with serial number `<inverter>-A`, `<inverter>-B`
+  and channel ID 1, 2. Frequency, temperature and report time are shared by the channels.
+- Report times are converted using the time zone configured on the ECU.
+- `PanelCount` holds the number of inverters online in the last cycle.
+- The ECU does not report DC values, energy counters, peak power, reactive power or signal strength
+  per inverter. Those columns stay zero, and MQTT discovery does not announce sensors for them.
+- Channels without a report are skipped. After dark the table is empty, so no inverter rows are written.
+
+---
+
 ## Ventilation (DucoBox)
 
 ### Hardware

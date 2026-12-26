@@ -218,6 +218,16 @@ Enphase:
   Serial: 122140012345 # Envoy gateway serial number
   ScrapeInterval: 5m
 
+# ── Solar (APsystems ECU web interface) ────────────────────
+# Alternative to Enphase, enable only one of the two. No login is needed. The
+# ECU interface language must be English. One inverter row is written per
+# channel (panel), with the serial number suffixed -A, -B, and so on.
+APsystems:
+  Enabled: false
+  Measurement: solar
+  ECUURL: http://192.168.1.50
+  ScrapeInterval: 1m # the ECU refreshes every 5 minutes; unchanged rows are skipped
+
 # ── Ventilation (DucoBox HTTP API) ─────────────────────────
 Ventilation:
   Enabled: false
