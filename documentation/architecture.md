@@ -222,7 +222,7 @@ fails, the service sends `SIGTERM` to itself to trigger a clean shutdown.
 | Read error (heat/solar/grid)                | Logs error, increments `read_errors_total`, retries on next tick |
 | Ventilation read/store error                | Logs error, sends `SIGTERM`, returns from service loop           |
 | Store error (heat/solar/grid)               | Logs error, sends `SIGTERM`, returns from service loop           |
-| Solar backfill error                        | Skips the day; after 5 in a row stops and retries in 10 minutes  |
+| Solar backfill error                        | Skips the day, 7 attempts at most; 5 in a row pause 10 minutes   |
 | Flush error                                 | Logs error, sends `SIGTERM`, returns from service loop           |
 | Context cancelled (SIGINT/SIGTERM)          | All services stop cleanly, QuestDB connection flushed and closed |
 

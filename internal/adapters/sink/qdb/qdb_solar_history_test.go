@@ -3,6 +3,7 @@ package qdb
 import (
 	"context"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -73,26 +74,61 @@ func summerDay(t *testing.T, samples int) domain.SolarDay {
 	return day
 }
 
-func TestSolarHistoryStore_CompleteSolarDays(t *testing.T) {
+func TestSolarHistoryStore_ReadSolarArchive(t *testing.T) {
 	store, err := newHistoryStore(t, &fakeHTTPAPI{answers: map[string]string{
 		"to_timezone": `{"dataset":[["2026-06-21T00:00:00.000000Z",200],["2026-06-22T00:00:00.000000Z",199]]}`,
 		"SampleCount FROM": `{"dataset":[["2026-06-20T22:00:00.000000Z",24800.0,200],
 			["2026-06-21T22:00:00.000000Z",9000.0,200],["2026-06-22T22:00:00.000000Z",0.0,0]]}`,
+		"_backfill_failures": `{"dataset":[["2026-06-21T22:00:00.000000Z",3,"2026-06-25T22:30:00.000000Z"]]}`,
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	loc := summerDay(t, 0).Start.Location()
-	got, err := store.CompleteSolarDays(context.Background(), "ECU1", loc)
-	if err != nil {
-		t.Fatalf("CompleteSolarDays: %v", err)
-	}
 	june := func(day int) domain.Date { return domain.Date{Year: 2026, Month: time.June, Day: day} }
-	if len(got) != 2 || got[june(21)] != 24800 {
-		t.Errorf("complete days = %v, want June 21 and the empty June 23", got)
+
+	got, err := store.ReadSolarArchive(context.Background(), "ECU1", summerDay(t, 0).Start.Location())
+	if err != nil {
+		t.Fatalf("ReadSolarArchive: %v", err)
 	}
-	if _, ok := got[june(22)]; ok {
-		t.Error("June 22 lacks a sample but counts as complete")
+	if want := map[domain.Date]float64{june(21): 24800, june(23): 0}; !maps.Equal(got.ProductionWh, want) {
+		t.Errorf("production = %v, want %v without June 22, which lacks a sample", got.ProductionWh, want)
+	}
+	want := map[domain.Date]domain.SolarCopyFailures{june(22): {Count: 3, Last: june(26)}}
+	if !maps.Equal(got.Failures, want) {
+		t.Errorf("failures = %v, want %v", got.Failures, want)
+	}
+}
+
+func TestSolarHistoryStore_ReadSolarArchiveFails(t *testing.T) {
+	for _, query := range []string{"to_timezone", "SampleCount FROM", "_backfill_failures\" WHERE"} {
+		for _, answer := range []string{`{"error":"denied"}`, `{"dataset":[[1]]}`} {
+			store, err := newHistoryStore(t, &fakeHTTPAPI{answers: map[string]string{query: answer}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = store.ReadSolarArchive(context.Background(), "ECU1", time.UTC); err == nil {
+				t.Errorf("no error when %q returns %s", query, answer)
+			}
+		}
+	}
+}
+
+func TestSolarHistoryStore_RecordSolarCopyFailure(t *testing.T) {
+	api := &fakeHTTPAPI{}
+	store, err := newHistoryStore(t, api)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := summerDay(t, 0).Start
+	err = store.RecordSolarCopyFailure(context.Background(), domain.SolarCopyFailure{
+		GatewaySerial: "ECU1", DayStart: start, Time: start.Add(time.Hour), Reason: "read: EOF",
+	})
+	if err != nil {
+		t.Fatalf("RecordSolarCopyFailure: %v", err)
+	}
+	if len(api.written) != 1 ||
+		!strings.HasPrefix(api.written[0], "solar_backfill_failures,EnvoySerialNumber=ECU1 Day=1781992800000000t") {
+		t.Errorf("unexpected row: %v", api.written)
 	}
 }
 

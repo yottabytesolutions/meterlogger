@@ -50,11 +50,9 @@ func amsterdam(t *testing.T) *time.Location {
 func TestReadSolarHistory(t *testing.T) {
 	today := domain.DateOf(time.Now().In(amsterdam(t)))
 	oldest := domain.Date{Year: today.Year - 3, Month: time.May, Day: 1}
-	reader := serveHistory(t, func(_, date, period string) string {
+	reader := serveHistory(t, func(_, date, _ string) string {
 		until, _ := time.Parse(time.DateOnly, date)
 		switch {
-		case period == periodMonth:
-			return fmt.Sprintf(`{"energy":[{"date":"%s","energy":1.25}]}`, until.Format(`01\/02`))
 		case until.Year() == today.Year-1: // a year without data within the history
 			return noDataEnergy
 		case until.Year() >= oldest.Year:
@@ -73,29 +71,6 @@ func TestReadSolarHistory(t *testing.T) {
 	}
 	if history.GatewaySerial != "204000000001" || history.LifetimeWh != 34462660 {
 		t.Errorf("unexpected gateway: %+v", history)
-	}
-	if got := history.ProductionWh[today.AddDays(-monthPeriodDays)]; got != 1250 {
-		t.Errorf("production = %v Wh, want 1250", got)
-	}
-}
-
-func TestDateUntil(t *testing.T) {
-	until := domain.Date{Year: 2026, Month: time.January, Day: 15}
-	tests := []struct {
-		label string
-		want  domain.Date
-	}{
-		{"01/15", until},
-		{"01/01", domain.Date{Year: 2026, Month: time.January, Day: 1}},
-		{"12/31", domain.Date{Year: 2025, Month: time.December, Day: 31}},
-	}
-	for _, tt := range tests {
-		if got, err := dateUntil(tt.label, until); err != nil || got != tt.want {
-			t.Errorf("dateUntil(%q) = %v, %v, want %v", tt.label, got, err, tt.want)
-		}
-	}
-	if _, err := dateUntil("yesterday", until); err == nil {
-		t.Error("dateUntil accepted an invalid label")
 	}
 }
 
@@ -145,5 +120,32 @@ func TestReadSolarDay_StopsWhileWaiting(t *testing.T) {
 	reader.historyPause = time.Hour
 	if _, err := reader.ReadSolarDay(ctx, domain.SolarHistory{}, domain.Date{}); !errors.Is(err, context.Canceled) {
 		t.Errorf("error = %v, want context.Canceled", err)
+	}
+}
+
+func TestReadSolarDay_ConfirmsEmptyDay(t *testing.T) {
+	tests := map[string]struct {
+		listed  string
+		wantErr bool
+	}{
+		"nothing listed":          {noDataEnergy, false},
+		"production of other day": {`{"energy":[{"date":"06\/20","energy":9},{"date":"06\/21","energy":0}]}`, false},
+		"production listed":       {`{"energy":[{"date":"06\/21","energy":24.8}]}`, true},
+		"list unavailable":        {"", true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			reader := serveHistory(t, func(path, _, _ string) string {
+				if path == dayPath {
+					return noDataDay
+				}
+				return tt.listed
+			})
+			history := domain.SolarHistory{Location: amsterdam(t)}
+			date := domain.Date{Year: 2026, Month: time.June, Day: 21}
+			if _, err := reader.ReadSolarDay(context.Background(), history, date); (err != nil) != tt.wantErr {
+				t.Errorf("error = %v, want error %t", err, tt.wantErr)
+			}
+		})
 	}
 }

@@ -43,13 +43,11 @@ type PowerSample struct {
 	Watt float64
 }
 
-// SolarHistory outlines what a gateway remembers. ProductionWh lists the days
-// the gateway reports production for. It can lack days that do have data.
+// SolarHistory outlines what a gateway remembers.
 type SolarHistory struct {
 	GatewaySerial string
 	Location      *time.Location
 	First         Date
-	ProductionWh  map[Date]float64
 	LifetimeWh    float64
 }
 
@@ -64,7 +62,17 @@ type SolarDay struct {
 	Samples       []PowerSample
 }
 
+// SolarCopyFailure is one failed attempt to copy a day.
+type SolarCopyFailure struct {
+	GatewaySerial string
+	DayStart      time.Time
+	Time          time.Time
+	Reason        string
+}
+
 // SolarHistoryReader is implemented by gateways that remember past production.
+// ReadSolarDay returns a day without samples only if the gateway has no data
+// for it. Any doubt about that is an error.
 type SolarHistoryReader interface {
 	ReadSolarHistory(ctx context.Context) (SolarHistory, error)
 	ReadSolarDay(ctx context.Context, history SolarHistory, day Date) (SolarDay, error)
@@ -72,10 +80,9 @@ type SolarHistoryReader interface {
 
 // SolarHistoryRepository stores past production per day.
 type SolarHistoryRepository interface {
-	// CompleteSolarDays returns the production in Wh of every day that is
-	// stored completely.
-	CompleteSolarDays(ctx context.Context, gatewaySerial string, loc *time.Location) (map[Date]float64, error)
+	ReadSolarArchive(ctx context.Context, gatewaySerial string, loc *time.Location) (SolarArchive, error)
 	// StoreSolarDay replaces a day. The day counts as complete only if all of
 	// it was stored.
 	StoreSolarDay(ctx context.Context, day SolarDay) error
+	RecordSolarCopyFailure(ctx context.Context, failure SolarCopyFailure) error
 }

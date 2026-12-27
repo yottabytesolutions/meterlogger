@@ -20,8 +20,6 @@ const (
 	periodMonth = "monthly"
 	periodYear  = "yearly"
 
-	monthPeriodDays = 30
-
 	// The ECU can miss months of data, so one empty year does not mark the
 	// start of its history.
 	emptyYearsBeforeStart = 2
@@ -46,8 +44,7 @@ type energyResponse struct {
 	} `json:"energy"`
 }
 
-// ReadSolarHistory lists the production of all days since the first one with
-// production. The ECU leaves the day on which summer time starts out of its lists.
+// ReadSolarHistory implements domain.SolarHistoryReader.
 func (r *ECUReader) ReadSolarHistory(ctx context.Context) (domain.SolarHistory, error) {
 	homePage, err := r.get(ctx, homePath)
 	if err != nil {
@@ -63,15 +60,10 @@ func (r *ECUReader) ReadSolarHistory(ctx context.Context) (domain.SolarHistory, 
 	if err != nil {
 		return domain.SolarHistory{}, err
 	}
-	production, err := r.dailyProduction(ctx, first, today)
-	if err != nil {
-		return domain.SolarHistory{}, err
-	}
 	return domain.SolarHistory{
 		GatewaySerial: status.ecuID,
 		Location:      status.location,
 		First:         first,
-		ProductionWh:  production,
 		LifetimeWh:    status.lifetimeKWh * wattHoursPerKWh,
 	}, nil
 }
@@ -104,39 +96,9 @@ func (r *ECUReader) firstMonth(ctx context.Context, today domain.Date) (domain.D
 	return first, nil
 }
 
-func (r *ECUReader) dailyProduction(ctx context.Context, first, today domain.Date) (map[domain.Date]float64, error) {
-	production := make(map[domain.Date]float64)
-	for until := today; !until.Before(first); until = until.AddDays(-monthPeriodDays) {
-		days, err := r.energy(ctx, periodMonth, until)
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range days.Energy {
-			date, parseErr := dateUntil(entry.Date, until)
-			if parseErr != nil {
-				return nil, parseErr
-			}
-			production[date] = entry.KWh * wattHoursPerKWh
-		}
-	}
-	return production, nil
-}
-
-// dateUntil adds the year to a "12/31" label: the last such day up to until.
-func dateUntil(label string, until domain.Date) (domain.Date, error) {
-	for year := until.Year; year >= until.Year-1; year-- {
-		day, err := time.Parse("2006/01/02", fmt.Sprintf("%04d/%s", year, label))
-		if err != nil {
-			return domain.Date{}, fmt.Errorf("parse day: %w", err)
-		}
-		if date := domain.DateOf(day); !until.Before(date) {
-			return date, nil
-		}
-	}
-	return domain.Date{}, fmt.Errorf("day %q is not in the year before %s", label, until)
-}
-
 // ReadSolarDay reads the five-minute power samples and the production of a day.
+// The ECU answers "no data" for days it did not record, so an empty day is
+// checked against the production per day that it lists separately.
 func (r *ECUReader) ReadSolarDay(
 	ctx context.Context, history domain.SolarHistory, date domain.Date,
 ) (domain.SolarDay, error) {
@@ -147,6 +109,12 @@ func (r *ECUReader) ReadSolarDay(
 	kWh, err := response.EnergyKWh.Float64()
 	if err != nil {
 		return domain.SolarDay{}, fmt.Errorf("parse production: %w", err)
+	}
+
+	if len(response.Power) == 0 && kWh == 0 {
+		if err = r.confirmNoProduction(ctx, date); err != nil {
+			return domain.SolarDay{}, err
+		}
 	}
 
 	day := domain.SolarDay{
@@ -164,6 +132,20 @@ func (r *ECUReader) ReadSolarDay(
 		day.Samples = append(day.Samples, domain.PowerSample{Time: at, Watt: sample.Watt})
 	}
 	return day, nil
+}
+
+func (r *ECUReader) confirmNoProduction(ctx context.Context, date domain.Date) error {
+	days, err := r.energy(ctx, periodMonth, date)
+	if err != nil {
+		return err
+	}
+	label := date.Start(time.UTC).Format("01/02")
+	for _, entry := range days.Energy {
+		if entry.Date == label && entry.KWh > 0 {
+			return fmt.Errorf("no data for %s, but %.2f kWh listed", date, entry.KWh)
+		}
+	}
+	return nil
 }
 
 func (r *ECUReader) energy(ctx context.Context, period string, until domain.Date) (energyResponse, error) {

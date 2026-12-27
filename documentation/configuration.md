@@ -588,11 +588,16 @@ An alternative to Enphase for the `solar` source. Enabling both is a configurati
 
 With `Backfill` on, every day the ECU remembers and QuestDB lacks is copied at startup and every
 night at 01:00. The live readings continue meanwhile. The first run reads one day at a time and can
-take hours; it continues where it stopped after a restart. It writes two tables:
+take hours; it continues where it stopped after a restart. It writes three tables:
 
 - `<Measurement>_power`: the system power every 5 minutes.
 - `<Measurement>_energy_daily`: the production per day. `ProductionWattHours` is empty for a day
   without any data, and `SampleCount` is the number of power samples of that day.
+- `<Measurement>_backfill_failures`: every failed attempt to copy a day, with the reason.
+
+Gaps are not fetched forever. A day for which the ECU has no data is stored as such and never read
+again. A day that cannot be copied is tried at most once per calendar day, and not anymore after 7
+failures. Truncate `<Measurement>_backfill_failures` to try those days again.
 
 The power samples have gaps when the ECU could not reach the inverters, while the daily production
 includes that energy. Use the daily table for energy. The ECU has no history per inverter.
