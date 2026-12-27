@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/schemastore"
@@ -28,70 +29,81 @@ type column struct {
 	notNull bool
 }
 
-// Columns that identify a device.
+// Columns that identify a row.
 const (
+	colTime           = "ts"
+	colEnvoySerial    = "envoy_serial"
+	colRFHomeID       = "rf_home_id"
 	colSerialNo       = "serial_no"
 	colNodeID         = "node_id"
 	colInverterSerial = "inverter_serial"
 )
 
-// gridDemandVersion is the grid schema version that adds the Belgian peak
-// demand columns.
-const gridDemandVersion = 2
+// Schema versions after the first, which creates the tables.
+const (
+	// gridDemandVersion adds the Belgian peak demand columns.
+	gridDemandVersion = 2
+	// solarInverterVersion adds the per-panel electrical columns sourced from
+	// /ivp/pdm/device_data.
+	solarInverterVersion = 2
 
-// migrationTable pairs a concrete table name with its column definitions.
-type migrationTable struct {
+	// The key versions put the time and device in the key of the tables.
+	heatKeyVersion      = 2
+	gridKeyVersion      = 3
+	subdeviceKeyVersion = 2
+	solarKeyVersion     = 3
+	ducoKeyVersion      = 2
+)
+
+// tableDef defines a table. The time and device of a reading identify a row, so
+// storing a reading again replaces it.
+type tableDef struct {
 	name    string
 	columns []column
-	// device is the column that tells apart the devices in one table. Empty for
-	// a table with one device.
-	device string
+	device  string
 }
 
-func createTableSQL(d Dialect, t migrationTable) string {
-	if d.deviceKeyType != nil && t.device != "" {
-		return createDeviceTableSQL(d, t)
-	}
-	defs := make([]string, len(t.columns))
+func (t tableDef) key() []string { return []string{colTime, t.device} }
+
+func (t tableDef) columnNames() []string {
+	names := make([]string, len(t.columns))
 	for i, c := range t.columns {
+		names[i] = c.name
+	}
+	return names
+}
+
+func createTableSQL(d Dialect, t tableDef) string {
+	defs := make([]string, 0, len(t.columns))
+	for _, c := range t.columns {
 		def := d.quoteIdent(c.name) + " " + d.typeName(c.kind)
 		if c.notNull && d.notNull {
 			def += " NOT NULL"
 		}
-		defs[i] = def
+		if c.name == t.device && d.deviceKeyType != nil {
+			def = d.quoteIdent(c.name) + " " + d.deviceKeyType(c.kind) + " PRIMARY KEY"
+			// The device has to follow the time.
+			defs = slices.Insert(defs, 1, def)
+			continue
+		}
+		defs = append(defs, def)
 	}
 	// table name comes from config, not user HTTP input.
 	return "CREATE TABLE IF NOT EXISTS " + t.name + " (\n    " + strings.Join(defs, ",\n    ") + "\n)"
 }
 
-// createDeviceTableSQL makes the timestamp and device the key of the table. The
-// device has to be the second column.
-func createDeviceTableSQL(d Dialect, t migrationTable) string {
-	defs := []string{"", ""}
-	for i, c := range t.columns {
-		name := d.quoteIdent(c.name) + " "
-		switch {
-		case i == 0:
-			defs[0] = name + d.typeName(c.kind)
-		case c.name == t.device:
-			defs[1] = name + d.deviceKeyType(c.kind) + " PRIMARY KEY"
-		default:
-			defs = append(defs, name+d.typeName(c.kind))
-		}
+// insertSQL returns the statement that stores a row or replaces the one with
+// the same key.
+func insertSQL(d Dialect, t tableDef) string {
+	insert := "INSERT INTO " + t.name + " (" + d.eachColumn(t.columnNames(), "%", ", ") +
+		") VALUES (" + d.placeholders(len(t.columns)) + ")"
+	if d.onConflict != nil {
+		insert += d.onConflict(d, t)
 	}
-	return "CREATE TABLE IF NOT EXISTS " + t.name + " (\n    " + strings.Join(defs, ",\n    ") + "\n)"
+	return insert
 }
 
-func insertSQL(d Dialect, table string, cols []column) string {
-	names := make([]string, len(cols))
-	for i, c := range cols {
-		names[i] = d.quoteIdent(c.name)
-	}
-	return "INSERT INTO " + table + " (" + strings.Join(names, ", ") +
-		") VALUES (" + d.placeholders(len(cols)) + ")"
-}
-
-func createTablesMigration(d Dialect, db *sql.DB, description string, tables []migrationTable) []schemastore.Migration {
+func createTablesMigration(d Dialect, db *sql.DB, description string, tables []tableDef) []schemastore.Migration {
 	return []schemastore.Migration{
 		{
 			Version:     1,
@@ -119,7 +131,7 @@ func createTablesMigration(d Dialect, db *sql.DB, description string, tables []m
 // initial table creation, ordered by version.
 func migrate(
 	ctx context.Context, db *DB, kind, table, description string,
-	tables []migrationTable, logger *slog.Logger, extra ...schemastore.Migration,
+	tables []tableDef, logger *slog.Logger, extra ...schemastore.Migration,
 ) error {
 	d := db.dialect
 	m := d.newMigrator(db.db, logger)
@@ -133,7 +145,7 @@ func migrate(
 
 func heatColumns() []column {
 	return []column{
-		{name: "ts", kind: kindTimestamp, notNull: true},
+		{name: colTime, kind: kindTimestamp, notNull: true},
 		{name: "meter_id", kind: kindText, notNull: true},
 		{name: colSerialNo, kind: kindText, notNull: true},
 		{name: "power_w", kind: kindBigInt, notNull: true},
@@ -152,7 +164,7 @@ func heatColumns() []column {
 // not change: version 2 adds the peak demand columns on top of it.
 func gridColumnsV1() []column {
 	return []column{
-		{name: "ts", kind: kindTimestamp, notNull: true},
+		{name: colTime, kind: kindTimestamp, notNull: true},
 		{name: "meter_type", kind: kindText},
 		{name: colSerialNo, kind: kindText},
 		{name: "usage_counter1", kind: kindDouble},
@@ -225,7 +237,7 @@ func addColumnsMigration(
 // water, thermal); only the reading column name differs.
 func subdeviceColumns(readingCol string) []column {
 	return []column{
-		{name: "ts", kind: kindTimestamp, notNull: true},
+		{name: colTime, kind: kindTimestamp, notNull: true},
 		{name: "received_at", kind: kindTimestamp, notNull: true},
 		{name: "channel", kind: kindInt, notNull: true},
 		{name: "device_type", kind: kindInt, notNull: true},
@@ -242,28 +254,20 @@ func thermalColumns() []column { return subdeviceColumns("reading_gj") }
 
 func solarColumns() []column {
 	return []column{
-		{name: "ts", kind: kindTimestamp, notNull: true},
-		{name: "envoy_serial", kind: kindText, notNull: true},
+		{name: colTime, kind: kindTimestamp, notNull: true},
+		{name: colEnvoySerial, kind: kindText, notNull: true},
 		{name: "production_wh", kind: kindDouble, notNull: true},
 		{name: "watt", kind: kindDouble, notNull: true},
 		{name: "panel_count", kind: kindInt, notNull: true},
 	}
 }
 
-// solarInverterVersion is the solar schema version that adds the per-panel
-// electrical columns sourced from /ivp/pdm/device_data.
-const solarInverterVersion = 2
-
-// solarInverterKeyVersion is the solar schema version that puts the natural key
-// on the inverter table.
-const solarInverterKeyVersion = 3
-
 // solarInverterColumnsV1 is the inverter table as created by migration version
 // 1. It must not change: version 2 adds the device_data columns on top of it.
 func solarInverterColumnsV1() []column {
 	return []column{
-		{name: "ts", kind: kindTimestamp, notNull: true},
-		{name: "envoy_serial", kind: kindText, notNull: true},
+		{name: colTime, kind: kindTimestamp, notNull: true},
+		{name: colEnvoySerial, kind: kindText, notNull: true},
 		{name: colInverterSerial, kind: kindText, notNull: true},
 		{name: "channel_id", kind: kindInt},
 		{name: "operating", kind: kindBool},
@@ -303,19 +307,10 @@ func solarInverterColumns() []column {
 	return append(solarInverterColumnsV1(), solarInverterDeviceColumns()...)
 }
 
-// solarInverterTable identifies a row by inverter and report time.
-func solarInverterTable(table string) keyedTable {
-	return keyedTable{
-		name:    table + "_inverters",
-		columns: solarInverterColumns(),
-		key:     []string{"ts", colInverterSerial},
-	}
-}
-
 func ducoBoxGeneralColumns() []column {
 	return []column{
-		{name: "ts", kind: kindTimestamp, notNull: true},
-		{name: "rf_home_id", kind: kindText},
+		{name: colTime, kind: kindTimestamp, notNull: true},
+		{name: colRFHomeID, kind: kindText},
 		{name: "exhaust_fan_speed", kind: kindInt},
 		{name: "supply_fan_speed", kind: kindInt},
 		{name: "exhaust_fan_pwm_percentage", kind: kindInt},
@@ -334,7 +329,7 @@ func ducoBoxGeneralColumns() []column {
 
 func ducoNodeIdentityColumns() []column {
 	return []column{
-		{name: "ts", kind: kindTimestamp, notNull: true},
+		{name: colTime, kind: kindTimestamp, notNull: true},
 		{name: colNodeID, kind: kindInt},
 		{name: "location", kind: kindText},
 		{name: "device", kind: kindText},

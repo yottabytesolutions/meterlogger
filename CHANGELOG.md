@@ -18,6 +18,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   show their last value all night.
 
 ### Changed
+- The time and device of a reading are now the key of every database table. At the first start,
+  existing tables get this key: PostgreSQL, TimescaleDB and MySQL lose duplicate rows, and
+  ClickHouse tables are copied once. This can take minutes for tables with many millions of rows.
+  See "One row per reading" in `documentation/data-model.md`.
 - `probe --source solar` prints the gateway serial as `Gateway.Serial` instead of
   `EnvoySerial`, next to the manufacturer, model and available inverter metrics. Database
   columns, MQTT topics and MQTT payloads are unchanged.
@@ -25,8 +29,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - Solar polling no longer terminates the process when the gateway drops connections, sends
   incomplete responses or answers with a 5xx status, for example while it restarts.
-- Inverter rows of a failed store are retried on the next poll instead of being lost. A sink that
-  gets the same report again replaces the row instead of adding one, also after a restart.
+- Inverter rows of a failed store are retried on the next poll instead of being lost.
+- Storing a reading again replaces its row in every database, so restarts and retries no longer
+  cause duplicate rows.
+- Ventilation rows that waited for QuestDB to come back get the time of the reading instead of the
+  time of the retry.
 - The TDEngine sink works. It could not start on a new database, because text values were sent
   without quotes and an empty migration ledger was treated as an error.
 

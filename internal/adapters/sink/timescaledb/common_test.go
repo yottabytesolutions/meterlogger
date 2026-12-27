@@ -142,11 +142,10 @@ func TestFreshMigrationCreatesHypertables(t *testing.T) {
 	}
 	mock.ExpectExec("INSERT INTO meterlogger_schema_migrations").
 		WillReturnResult(sqlmock.NewResult(1, 1))
-	// Version 3 removes duplicate inverter rows and adds the key.
-	mock.ExpectBegin()
-	mock.ExpectExec("DELETE FROM m_inverters").WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectExec("CREATE UNIQUE INDEX ON m_inverters").WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectCommit()
+	// Version 3 adds the keys.
+	for _, table := range []string{"m", "m_inverters"} {
+		mock.ExpectExec("CREATE UNIQUE INDEX ON " + table + " ").WillReturnResult(sqlmock.NewResult(0, 0))
+	}
 	mock.ExpectExec("INSERT INTO meterlogger_schema_migrations").
 		WillReturnResult(sqlmock.NewResult(1, 1))
 

@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/yottabytesolutions/meterlogger/internal/adapters/schemastore"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
@@ -20,31 +19,26 @@ type SolarStore struct {
 
 // NewSolarStore creates and migrates a SolarStore. Version 1 creates the solar
 // and inverter tables; version 2 adds the per-panel device_data columns to the
-// inverter table; version 3 puts the natural key on it, if
-// it does not have that from the start.
+// inverter table; version 3 adds the keys.
 func NewSolarStore(ctx context.Context, db *DB, table string, logger *slog.Logger) (*SolarStore, error) {
-	inverters := solarInverterTable(table)
-	tables := []migrationTable{
-		{name: table, columns: solarColumns()},
-		{name: inverters.name, columns: solarInverterColumnsV1(), device: colInverterSerial},
-	}
-	upgrades := []schemastore.Migration{addColumnsMigration(
-		db.dialect, db.db, solarInverterVersion,
-		"add inverter device_data columns", inverters.name, solarInverterDeviceColumns(),
-	)}
-	if db.dialect.addKey != nil {
-		upgrades = append(upgrades, addKeyMigration(
-			db.dialect, db.db, solarInverterKeyVersion, "replace inverter rows with the same key", inverters,
-		))
-	}
-	if err := migrate(ctx, db, "solar", table, "create solar tables", tables, logger, upgrades...); err != nil {
+	system := tableDef{name: table, columns: solarColumns(), device: colEnvoySerial}
+	inverters := tableDef{name: table + "_inverters", columns: solarInverterColumns(), device: colInverterSerial}
+	invertersV1 := inverters
+	invertersV1.columns = solarInverterColumnsV1()
+	err := migrate(ctx, db, "solar", table, "create solar tables", []tableDef{system, invertersV1}, logger,
+		addColumnsMigration(
+			db.dialect, db.db, solarInverterVersion,
+			"add inverter device_data columns", inverters.name, solarInverterDeviceColumns(),
+		),
+		addKeyMigration(db, solarKeyVersion, system, inverters))
+	if err != nil {
 		return nil, err
 	}
 	return &SolarStore{
 		db:             db,
 		table:          table,
-		insert:         insertSQL(db.dialect, table, solarColumns()),
-		insertInverter: inverters.insertSQL(db.dialect),
+		insert:         insertSQL(db.dialect, system),
+		insertInverter: insertSQL(db.dialect, inverters),
 		logger:         logger,
 	}, nil
 }

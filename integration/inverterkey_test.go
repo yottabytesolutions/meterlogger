@@ -4,7 +4,6 @@ package integration
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"net"
 	"net/url"
@@ -45,11 +44,7 @@ func testInverterKey(
 ) {
 	t.Helper()
 	ctx := t.Context()
-	db, err := sql.Open(legacy.driver, legacy.dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closeDB(t, db)
+	db := openRaw(t, legacy.driver, legacy.dsn)
 	exec := func(statement string) {
 		t.Helper()
 		if statement == "" {
@@ -60,7 +55,7 @@ func testInverterKey(
 		}
 	}
 
-	if _, err = newStore(ctx); err != nil {
+	if _, err := newStore(ctx); err != nil {
 		t.Fatalf("create the ledger: %v", err)
 	}
 	exec("DROP TABLE upgraded")
@@ -109,11 +104,9 @@ func testInverterKey(
 }
 
 // sqlStore builds the solar store of a sink that is based on sqlsink.
-func sqlStore(
-	db *sqlsink.DB, newSolarStore sqlStoreCtor[sqlsink.SolarStore],
-) func(ctx context.Context) (domain.SolarRepository, error) {
+func sqlStore(db *sqlsink.DB) func(ctx context.Context) (domain.SolarRepository, error) {
 	return func(ctx context.Context) (domain.SolarRepository, error) {
-		return newSolarStore(ctx, db, "upgraded", testLogger())
+		return sqlsink.NewSolarStore(ctx, db, "upgraded", testLogger())
 	}
 }
 
@@ -125,11 +118,21 @@ func postgresDSN(p dbParams) string {
 	return dsn.String()
 }
 
+func mysqlDSN(p dbParams) string {
+	return fmt.Sprintf("%s:%s@tcp(%s:%d)/%s", p.User, p.Password, p.Host, p.Port, p.Database)
+}
+
+func clickHouseDSN(p dbParams) string {
+	dsn := url.URL{
+		Scheme: "clickhouse", User: url.UserPassword(p.User, p.Password),
+		Host: net.JoinHostPort(p.Host, strconv.Itoa(p.Port)), Path: "/" + p.Database,
+	}
+	return dsn.String()
+}
+
 func TestPostgresInverterKey(t *testing.T) {
 	p := paramsFromEnv(t, "POSTGRES", 5432, "meter", "meterpass")
-	db, err := postgres.New(t.Context(), postgres.Config{
-		Host: p.Host, Port: p.Port, User: p.User, Password: p.Password, Database: p.Database, SSLMode: sslDisabled,
-	}, testLogger())
+	db, err := postgres.New(t.Context(), postgresConfig(p), testLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,14 +140,12 @@ func TestPostgresInverterKey(t *testing.T) {
 	testInverterKey(t, legacyTable{
 		driver: "pgx", dsn: postgresDSN(p), component: "postgres_solar_upgraded",
 		timestamp: "TIMESTAMPTZ NOT NULL", text: "TEXT",
-	}, sqlStore(db, postgres.NewSolarStore))
+	}, sqlStore(db))
 }
 
 func TestTimescaleDBInverterKey(t *testing.T) {
 	p := paramsFromEnv(t, "TIMESCALEDB", 5432, "meter", "meterpass")
-	db, err := timescaledb.New(t.Context(), timescaledb.Config{
-		Host: p.Host, Port: p.Port, User: p.User, Password: p.Password, Database: p.Database, SSLMode: sslDisabled,
-	}, testLogger())
+	db, err := timescaledb.New(t.Context(), timescaledbConfig(p), testLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,39 +154,34 @@ func TestTimescaleDBInverterKey(t *testing.T) {
 		driver: "pgx", dsn: postgresDSN(p), component: "timescaledb_solar_upgraded",
 		timestamp: "TIMESTAMPTZ NOT NULL", text: "TEXT",
 		prepare: "SELECT create_hypertable('upgraded_inverters', 'ts')",
-	}, sqlStore(db, timescaledb.NewSolarStore))
+	}, sqlStore(db))
 }
 
 func TestMySQLInverterKey(t *testing.T) {
 	p := paramsFromEnv(t, "MYSQL", 3306, "meter", "meterpass")
-	db, err := mysql.New(t.Context(), mysql.Config{
-		Host: p.Host, Port: p.Port, User: p.User, Password: p.Password, Database: p.Database,
-	}, testLogger())
+	db, err := mysql.New(t.Context(), mysqlConfig(p), testLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeDB(t, db)
 	testInverterKey(t, legacyTable{
 		driver:    "mysql",
-		dsn:       fmt.Sprintf("%s:%s@tcp(%s:%d)/%s", p.User, p.Password, p.Host, p.Port, p.Database),
+		dsn:       mysqlDSN(p),
 		component: "mysql_solar_upgraded",
 		timestamp: "DATETIME(6) NOT NULL", text: "VARCHAR(255)",
-	}, sqlStore(db, mysql.NewSolarStore))
+	}, sqlStore(db))
 }
 
 func TestClickHouseInverterKey(t *testing.T) {
 	p := paramsFromEnv(t, "CLICKHOUSE", 9000, "default", "")
-	db, err := clickhouse.New(t.Context(), clickhouse.Config{
-		Host: p.Host, Port: p.Port, User: p.User, Password: p.Password, Database: p.Database,
-	}, testLogger())
+	db, err := clickhouse.New(t.Context(), clickHouseConfig(p), testLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeDB(t, db)
 	testInverterKey(t, legacyTable{
-		driver: "clickhouse",
-		dsn: fmt.Sprintf("clickhouse://%s@%s/%s", url.UserPassword(p.User, p.Password),
-			net.JoinHostPort(p.Host, strconv.Itoa(p.Port)), p.Database),
+		driver:    "clickhouse",
+		dsn:       clickHouseDSN(p),
 		component: "clickhouse_solar_upgraded",
 		timestamp: "DateTime64(9, 'UTC')", text: "String",
 		engine: "ENGINE = MergeTree ORDER BY (ts, inverter_serial)", final: " FINAL",

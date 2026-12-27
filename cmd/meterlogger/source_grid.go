@@ -51,7 +51,7 @@ func buildGridSinks(
 ) []domain.GridTelegramRepository {
 	return buildSourceSinks(ctx, l, healthSrv, dbs, cfg.Grid.Measurement,
 		func(c *qdb.DBClient, m string, l *slog.Logger) domain.GridTelegramRepository {
-			return qdb.NewQuestDBGridWriter(c, m, l)
+			return qdb.NewQuestDBGridWriter(ctx, c, m, l)
 		},
 		func(c *mqtt.Client, m string, l *slog.Logger) domain.GridTelegramRepository {
 			return mqtt.NewGridWriter(c, m, l)
@@ -73,7 +73,7 @@ func buildGasSinks(
 ) []domain.GasRepository {
 	return buildSourceSinks(ctx, l, healthSrv, dbs, cfg.Grid.Gas.Measurement,
 		func(c *qdb.DBClient, m string, l *slog.Logger) domain.GasRepository {
-			return qdb.NewQuestDBGasWriter(c, m, l)
+			return qdb.NewQuestDBGasWriter(ctx, c, m, l)
 		},
 		func(c *mqtt.Client, m string, l *slog.Logger) domain.GasRepository {
 			return mqtt.NewGasWriter(c, m, l)
@@ -95,7 +95,7 @@ func buildWaterSinks(
 ) []domain.WaterRepository {
 	return buildSourceSinks(ctx, l, healthSrv, dbs, cfg.Grid.Water.Measurement,
 		func(c *qdb.DBClient, m string, l *slog.Logger) domain.WaterRepository {
-			return qdb.NewQuestDBWaterWriter(c, m, l)
+			return qdb.NewQuestDBWaterWriter(ctx, c, m, l)
 		},
 		func(c *mqtt.Client, m string, l *slog.Logger) domain.WaterRepository {
 			return mqtt.NewWaterWriter(c, m, l)
@@ -117,7 +117,7 @@ func buildThermalSinks(
 ) []domain.ThermalRepository {
 	return buildSourceSinks(ctx, l, healthSrv, dbs, cfg.Grid.Thermal.Measurement,
 		func(c *qdb.DBClient, m string, l *slog.Logger) domain.ThermalRepository {
-			return qdb.NewQuestDBThermalWriter(c, m, l)
+			return qdb.NewQuestDBThermalWriter(ctx, c, m, l)
 		},
 		func(c *mqtt.Client, m string, l *slog.Logger) domain.ThermalRepository {
 			return mqtt.NewThermalWriter(c, m, l)

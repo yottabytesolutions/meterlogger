@@ -18,20 +18,21 @@ type GasStore struct {
 
 // NewGasStore creates and migrates a GasStore.
 func NewGasStore(ctx context.Context, db *DB, table string, logger *slog.Logger) (*GasStore, error) {
-	tables := []migrationTable{{name: table, columns: gasColumns(), device: colSerialNo}}
-	if err := migrate(ctx, db, "gas", table, "create gas table", tables, logger); err != nil {
+	def := tableDef{name: table, columns: gasColumns(), device: colSerialNo}
+	err := migrate(ctx, db, "gas", table, "create gas table", []tableDef{def}, logger,
+		addKeyMigration(db, subdeviceKeyVersion, def))
+	if err != nil {
 		return nil, err
 	}
 	return &GasStore{
 		db:     db,
 		table:  table,
-		insert: insertSQL(db.dialect, table, gasColumns()),
+		insert: insertSQL(db.dialect, def),
 		logger: logger,
 	}, nil
 }
 
-// StoreGasReading inserts a gas reading. Deduplication happens in the service;
-// the store writes what it is given.
+// StoreGasReading stores a gas reading.
 func (s *GasStore) StoreGasReading(ctx context.Context, r domain.GasReading) error {
 	_, err := s.db.db.ExecContext(
 		ctx, s.insert,

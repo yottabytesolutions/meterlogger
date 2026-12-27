@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -22,7 +23,7 @@ type SolarLoggingService struct {
 	flushInterval  time.Duration
 	logger         *slog.Logger
 	metrics        *metrics.Metrics
-	dedup          *inverterDeduplicator
+	stored         storedReadings
 	dataFlowLogged bool
 }
 
@@ -40,7 +41,7 @@ func NewSolarLoggingService(
 		flushInterval: flushInterval,
 		logger:        logger,
 		metrics:       metrics.NewNoop(),
-		dedup:         newInverterDeduplicator(),
+		stored:        storedReadings{},
 	}
 }
 
@@ -122,15 +123,10 @@ func (s *SolarLoggingService) runReadAndStore(ctx context.Context) error {
 	s.metrics.ReadsTotal.WithLabelValues("solar").Inc()
 	s.metrics.LastReadTime.WithLabelValues("solar").SetToCurrentTime()
 
-	// Deduplicate per-inverter rows so a poll faster than the ~5 minute
-	// microinverter report cadence does not store repeated identical rows. The
-	// gateway aggregate is left untouched and stored on every poll.
-	total := len(meterData.Inverters)
-	meterData = s.dedup.filter(meterData)
-	if dropped := total - len(meterData.Inverters); dropped > 0 {
-		s.logger.DebugContext(ctx, "solar: skipped inverter rows with no new report",
-			slog.Int("skipped", dropped), slog.Int("fresh", len(meterData.Inverters)))
-	}
+	// The gateway repeats an inverter report until there is a new one.
+	meterData.Inverters = slices.DeleteFunc(slices.Clone(meterData.Inverters), func(inv domain.InverterDetails) bool {
+		return s.stored.contains(inv.SerialNumber, inv.ReportTime)
+	})
 
 	storeErr := withStoreTimeout(ctx, func(c context.Context) error {
 		return s.sink.StoreSolarData(c, meterData)
@@ -141,7 +137,9 @@ func (s *SolarLoggingService) runReadAndStore(ctx context.Context) error {
 		s.metrics.WriteErrorsTotal.WithLabelValues("multisink", "solar").Inc()
 		return storeErr
 	}
-	s.dedup.markStored(meterData.Inverters)
+	for _, inv := range meterData.Inverters {
+		s.stored[inv.SerialNumber] = inv.ReportTime
+	}
 	s.metrics.WritesTotal.WithLabelValues("multisink", "solar").Inc()
 	if !s.dataFlowLogged {
 		s.logger.InfoContext(ctx, "solar data flow started successfully")

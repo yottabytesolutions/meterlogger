@@ -19,14 +19,16 @@ type HeatStore struct {
 
 // NewHeatStore creates and migrates a HeatStore.
 func NewHeatStore(ctx context.Context, db *DB, table string, logger *slog.Logger) (*HeatStore, error) {
-	tables := []migrationTable{{name: table, columns: heatColumns()}}
-	if err := migrate(ctx, db, "heat", table, "create heat table", tables, logger); err != nil {
+	def := tableDef{name: table, columns: heatColumns(), device: colSerialNo}
+	err := migrate(ctx, db, "heat", table, "create heat table", []tableDef{def}, logger,
+		addKeyMigration(db, heatKeyVersion, def))
+	if err != nil {
 		return nil, err
 	}
 	return &HeatStore{
 		db:     db,
 		table:  table,
-		insert: insertSQL(db.dialect, table, heatColumns()),
+		insert: insertSQL(db.dialect, def),
 		logger: logger,
 	}, nil
 }

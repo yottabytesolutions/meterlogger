@@ -102,7 +102,7 @@ func sqlmockSinkDB(t *testing.T, dialect sqlsink.Dialect, component string) *sql
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery("SELECT COALESCE").
 		WithArgs(component).
-		WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(1))
+		WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(1000))
 	return sqlsink.NewDBFromSQL(dialect, raw, testLogger())
 }
 

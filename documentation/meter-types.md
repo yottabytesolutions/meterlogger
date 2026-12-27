@@ -271,7 +271,7 @@ Key points:
   master's M-Bus lines.
 - **Supported telegram formats:** DSMR 2.2+ through DSMR 5. DSMR 5 meters capture a new subdevice value every
   5 minutes; DSMR 4 and older capture hourly. The telegram repeats the last capture every second, so readings are
-  deduplicated on the meter-supplied capture time before storage.
+  stored once per meter-supplied capture time.
 - **Water on P1 is common in Belgium**, where Fluvius links the water meter to the digital electricity meter.
   Thermal subdevices are rare in practice.
 

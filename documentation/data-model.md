@@ -91,9 +91,8 @@ Gas readings arrive as M-Bus subdevice lines inside the grid meter's P1 telegram
 - **ReceivedAt** is when MeterLogger read the telegram that carried the reading. Telegrams repeat
   the last capture every second, so ReceivedAt advances while CapturedAt stays fixed.
 
-**Deduplication rule:** the service stores a row only when CapturedAt changes for a given channel.
-Repeated telegrams carrying the same capture are dropped. Expect one row per capture interval, not
-one per telegram.
+Expect one row per capture interval, not one per telegram: CapturedAt and SerialNo identify the row
+(see [One row per reading](#one-row-per-reading)).
 
 **Device type codes** follow EN 13757-3: `3` is gas. Water and thermal subdevices have their own
 types below; a slave e-meter (code `2`) is never stored from the master's telegram.
@@ -122,7 +121,7 @@ type ThermalReading struct {
 ```
 
 Water and thermal readings arrive on the same M-Bus subdevice lines as gas and follow the same
-timestamps and deduplication rule. Water must be reported in m3 and thermal in GJ; readings with
+timestamps. Water must be reported in m3 and thermal in GJ; readings with
 any other unit are skipped with a warning.
 
 ### SolarData
@@ -242,6 +241,29 @@ type DucoRFSensorStatus struct {
 
 ---
 
+## One row per reading
+
+The time of a reading and the serial number (or node ID) of its device are the key of every table.
+Storing a reading again replaces its row. A retry, a restart or a failure in another sink can
+therefore repeat a write, but never add a row. The services skip a reading that they just stored,
+only to save the write.
+
+| Sink                    | Key                                              | Tables from before the key                      |
+|-------------------------|--------------------------------------------------|-------------------------------------------------|
+| QuestDB                 | `DEDUP UPSERT KEYS`                              | key added, existing duplicates stay             |
+| PostgreSQL, TimescaleDB | unique index, `ON CONFLICT DO UPDATE`            | key added, existing duplicates removed          |
+| MySQL                   | unique key, `ON DUPLICATE KEY UPDATE`            | same; copies a table once if it has duplicates  |
+| ClickHouse              | `ReplacingMergeTree`                             | copied once                                     |
+| TDEngine                | composite primary key                            | none exist                                      |
+
+- **QuestDB:** meterlogger sets the keys at startup over the HTTP API (`QuestDB.HTTPPort`). Without
+  access to that port it logs a warning and keeps writing, and a repeated reading adds a row.
+- **ClickHouse** removes replaced rows in the background. Query with `FINAL` to never see them.
+- **TimescaleDB:** in a compressed hypertable, decompress the chunks that contain duplicates before
+  the upgrade. A compressed hypertable without duplicates needs nothing.
+
+---
+
 ## QuestDB tables
 
 QuestDB uses the [InfluxDB line protocol](https://questdb.io/docs/reference/api/ilp/overview/) for ingestion. Each table
@@ -302,7 +324,7 @@ peak demand.
 ### gas_meter (configurable name)
 
 Written when `Grid.Gas.Enabled` is set; name from `Grid.Gas.Measurement`. One row per new gas
-meter capture (see the deduplication rule above).
+meter capture.
 
 | Column        | Type      | Notes                                        |
 |---------------|-----------|----------------------------------------------|
@@ -316,7 +338,7 @@ meter capture (see the deduplication rule above).
 ### water_meter (configurable name)
 
 Written when `Grid.Water.Enabled` is set; name from `Grid.Water.Measurement`. One row per new
-water meter capture, deduplicated exactly like gas.
+water meter capture, exactly like gas.
 
 | Column        | Type      | Notes                                        |
 |---------------|-----------|----------------------------------------------|
@@ -330,7 +352,7 @@ water meter capture, deduplicated exactly like gas.
 ### thermal_meter (configurable name)
 
 Written when `Grid.Thermal.Enabled` is set; name from `Grid.Thermal.Measurement`. One row per new
-heat or cooling meter capture, deduplicated exactly like gas.
+heat or cooling meter capture, exactly like gas.
 
 | Column        | Type      | Notes                                          |
 |---------------|-----------|------------------------------------------------|
@@ -356,15 +378,8 @@ Written by `qdb_solar_writer.go`.
 ### solar_inverters (configurable base name + `_inverters`)
 
 One row per inverter per report. Microinverters report over powerline about
-every five minutes, staggered, so the solar service deduplicates on the panel
-report time: it stores a row only when a panel's report time advances, not on
-every poll. The row timestamp is the panel's report time.
-
-The timestamp and `InverterSerialNumber` identify a row: writing a report again,
-after a restart or a failed store, replaces it. meterlogger sets these
-deduplication keys at startup through the HTTP API (`QuestDB.HTTPPort`). Without
-access to that port it logs a warning and a repeated report becomes a second
-row. Duplicate rows from before the upgrade stay until you remove them.
+every five minutes, staggered. The row timestamp is the panel's report time, so
+expect one row per report, not one per poll.
 
 | Column                 | Type      | Notes                                   |
 |------------------------|-----------|-----------------------------------------|
@@ -461,15 +476,6 @@ types. The `schemastore` migration framework applies engine-specific DDL adjustm
 `MergeTree` engine for ClickHouse). TimescaleDB uses `create_hypertable()` on the timestamp column in addition to the
 standard PostgreSQL schema.
 
-The solar inverter table has a key on `ts` and `inverter_serial`, so writing a
-report again replaces the row. The upgrade removes duplicate rows that already
-exist and, for MySQL and ClickHouse, copies the table once. ClickHouse uses
-`ReplacingMergeTree`, which removes replaced rows in the background: query the
-table with `FINAL` to never see them.
-
-TDEngine keeps one row per timestamp in a table. Tables shared by several devices (inverters, gas,
-water and thermal meters, ventilation nodes) therefore have the device in their key.
-
 Refer to the `internal/adapters/sink/<backend>/` package for the exact DDL used by each engine.
 
 ### Gas table (SQL sinks and ClickHouse)
@@ -502,7 +508,6 @@ tables named after `Grid.Water.Measurement` (default `water_meter`) and `Grid.Th
 | `reading_m3`  | double    | Water table only: cumulative volume (m³)                   |
 | `reading_gj`  | double    | Thermal table only: cumulative energy (GJ)                 |
 
-Deduplication happens in the service before the write; the stores insert what they are given.
 
 ---
 

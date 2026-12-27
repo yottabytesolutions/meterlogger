@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 
@@ -28,6 +29,7 @@ func newDucoStore(t *testing.T) (*clickhouse.DucoStore, sqlmock.Sqlmock) {
 
 func testBoxStatus() domain.DucoBoxStatus {
 	return domain.DucoBoxStatus{
+		ReadingTime: time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC),
 		EnergyFan: domain.EnergyFan{
 			ExhaustFanSpeed:         1200,
 			SupplyFanSpeed:          1100,
@@ -85,7 +87,7 @@ func TestDucoStore_FlushBatchesAllTables(t *testing.T) {
 	mock.ExpectPrepare("INSERT INTO duco_box_general")
 	mock.ExpectExec("INSERT INTO duco_box_general").
 		WithArgs(
-			sqlmock.AnyArg(), // ts is captured at store time
+			box.ReadingTime,
 			box.General.RFHomeID,
 			box.EnergyFan.ExhaustFanSpeed, box.EnergyFan.SupplyFanSpeed,
 			box.EnergyFan.ExhaustFanPwmPercentage, box.EnergyFan.SupplyFanPwmPercentage,

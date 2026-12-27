@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"strconv"
-	"time"
 
 	qdbclient "github.com/questdb/go-questdb-client/v3"
 
@@ -18,10 +17,15 @@ type DucoQuestDBRepository struct {
 }
 
 func NewDucoQuestDBRepository(
+	ctx context.Context,
 	client *DBClient,
 	table string,
 	logger *slog.Logger,
 ) *DucoQuestDBRepository {
+	client.replaceRowsByKey(ctx, table+"_box_general", "rfHomeId")
+	for _, nodes := range []string{"_node", "_box_node", "_valve"} {
+		client.replaceRowsByKey(ctx, table+nodes, "node")
+	}
 	return &DucoQuestDBRepository{
 		client: client,
 		table:  table,
@@ -78,7 +82,7 @@ func (repo *DucoQuestDBRepository) buildBoxRow(
 		Int64Column("TempSUP", int64(boxStatus.EnergyInfo.TempSUP)).
 		StringColumn("GeneralInstallerState", boxStatus.General.InstallerState).
 		BoolColumn("WeatherStationPresent", boxStatus.WeatherStation.Present).
-		At(ctx, time.Now())
+		At(ctx, boxStatus.ReadingTime)
 }
 
 func (repo *DucoQuestDBRepository) StoreNodeData(ctx context.Context, nodeData domain.DucoNodeStatus) error {
@@ -116,7 +120,7 @@ func (repo *DucoQuestDBRepository) buildNodeRow(
 			Int64Column("hop_via", int64(data.HopVia)).
 			Int64Column("show", int64(data.Show)).
 			Int64Column("link", int64(data.Link)).
-			At(ctx, time.Now())
+			At(ctx, data.ReadingTime)
 
 	case domain.DucoNodeBoxStatus: //nolint:dupl // similar to DucoRFSensorStatus but has different fields (trgt/actl)
 		return sender.Table(repo.table+"_box_node").
@@ -139,7 +143,7 @@ func (repo *DucoQuestDBRepository) buildNodeRow(
 			Int64Column("cntdwn", int64(data.Cntdwn)).
 			Int64Column("show", int64(data.Show)).
 			Int64Column("link", int64(data.Link)).
-			At(ctx, time.Now())
+			At(ctx, data.ReadingTime)
 
 	case domain.DucoNodeBoxValveStatus:
 
@@ -160,7 +164,7 @@ func (repo *DucoQuestDBRepository) buildNodeRow(
 			Int64Column("cntdwn", int64(data.Cntdwn)).
 			Int64Column("show", int64(data.Show)).
 			Int64Column("link", int64(data.Link)).
-			At(ctx, time.Now())
+			At(ctx, data.ReadingTime)
 
 	default:
 		repo.logger.WarnContext(ctx, "Unknown node data type, skipping")

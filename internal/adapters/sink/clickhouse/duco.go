@@ -6,43 +6,20 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"time"
 
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/schemastore"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
-
-// Buffered rows carry the timestamp captured at store time so batching does
-// not skew readings towards the flush moment.
-type ducoBoxRow struct {
-	ts     time.Time
-	status domain.DucoBoxStatus
-}
-
-type ducoSensorRow struct {
-	ts   time.Time
-	node domain.DucoRFSensorStatus
-}
-
-type ducoBoxNodeRow struct {
-	ts   time.Time
-	node domain.DucoNodeBoxStatus
-}
-
-type ducoValveRow struct {
-	ts   time.Time
-	node domain.DucoNodeBoxValveStatus
-}
 
 // DucoStore implements domain.DucoRepository for ClickHouse.
 type DucoStore struct {
 	db       *DB
 	base     string
 	logger   *slog.Logger
-	boxes    batchBuffer[ducoBoxRow]
-	sensors  batchBuffer[ducoSensorRow]
-	boxNodes batchBuffer[ducoBoxNodeRow]
-	valves   batchBuffer[ducoValveRow]
+	boxes    batchBuffer[domain.DucoBoxStatus]
+	sensors  batchBuffer[domain.DucoRFSensorStatus]
+	boxNodes batchBuffer[domain.DucoNodeBoxStatus]
+	valves   batchBuffer[domain.DucoNodeBoxValveStatus]
 }
 
 // NewDucoStore creates and migrates a DucoStore.
@@ -56,20 +33,19 @@ func NewDucoStore(ctx context.Context, db *DB, base string, logger *slog.Logger)
 
 // StoreBoxStatus buffers duco box status for ClickHouse.
 func (s *DucoStore) StoreBoxStatus(ctx context.Context, b domain.DucoBoxStatus) error {
-	warnDropped(ctx, s.logger, s.base+"_box_general", s.boxes.add(ducoBoxRow{ts: time.Now(), status: b}))
+	warnDropped(ctx, s.logger, s.base+"_box_general", s.boxes.add(b))
 	return nil
 }
 
 // StoreNodeData buffers duco node data for ClickHouse.
 func (s *DucoStore) StoreNodeData(ctx context.Context, nodeData domain.DucoNodeStatus) error {
-	now := time.Now()
 	switch d := nodeData.(type) {
 	case domain.DucoRFSensorStatus:
-		warnDropped(ctx, s.logger, s.base+"_node", s.sensors.add(ducoSensorRow{ts: now, node: d}))
+		warnDropped(ctx, s.logger, s.base+"_node", s.sensors.add(d))
 	case domain.DucoNodeBoxStatus:
-		warnDropped(ctx, s.logger, s.base+"_box_node", s.boxNodes.add(ducoBoxNodeRow{ts: now, node: d}))
+		warnDropped(ctx, s.logger, s.base+"_box_node", s.boxNodes.add(d))
 	case domain.DucoNodeBoxValveStatus:
-		warnDropped(ctx, s.logger, s.base+"_valve", s.valves.add(ducoValveRow{ts: now, node: d}))
+		warnDropped(ctx, s.logger, s.base+"_valve", s.valves.add(d))
 	default:
 		s.logger.WarnContext(
 			ctx, "clickhouse: unknown node type, skipping",
@@ -93,7 +69,7 @@ func (s *DucoStore) Flush(ctx context.Context) error {
 
 // Table names below come from config, not user input.
 
-func (s *DucoStore) insertBoxRows(ctx context.Context, tx *sql.Tx, rows []ducoBoxRow) error {
+func (s *DucoStore) insertBoxRows(ctx context.Context, tx *sql.Tx, rows []domain.DucoBoxStatus) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -114,11 +90,10 @@ func (s *DucoStore) insertBoxRows(ctx context.Context, tx *sql.Tx, rows []ducoBo
 	}
 	defer func() { _ = stmt.Close() }()
 
-	for _, r := range rows {
-		b := r.status
+	for _, b := range rows {
 		_, err = stmt.ExecContext(
 			ctx,
-			r.ts,
+			b.ReadingTime,
 			b.General.RFHomeID,
 			b.EnergyFan.ExhaustFanSpeed, b.EnergyFan.SupplyFanSpeed,
 			b.EnergyFan.ExhaustFanPwmPercentage, b.EnergyFan.SupplyFanPwmPercentage,
@@ -133,7 +108,7 @@ func (s *DucoStore) insertBoxRows(ctx context.Context, tx *sql.Tx, rows []ducoBo
 	return nil
 }
 
-func (s *DucoStore) insertSensorRows(ctx context.Context, tx *sql.Tx, rows []ducoSensorRow) error {
+func (s *DucoStore) insertSensorRows(ctx context.Context, tx *sql.Tx, rows []domain.DucoRFSensorStatus) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -151,11 +126,10 @@ func (s *DucoStore) insertSensorRows(ctx context.Context, tx *sql.Tx, rows []duc
 	}
 	defer func() { _ = stmt.Close() }()
 
-	for _, r := range rows {
-		d := r.node
+	for _, d := range rows {
 		_, err = stmt.ExecContext(
 			ctx,
-			r.ts, d.Node, d.Location, d.DevType, d.Netw, d.Serialnb, d.Swversion,
+			d.ReadingTime, d.Node, d.Location, d.DevType, d.Netw, d.Serialnb, d.Swversion,
 			d.Mode, d.State, d.Co2, d.Temp, d.Rh, d.RssiN2M, d.RssiN2H, d.HopVia,
 			d.Snsr, d.Cerr, d.Ovrl, d.Cntdwn, d.Show, d.Link,
 		)
@@ -166,7 +140,7 @@ func (s *DucoStore) insertSensorRows(ctx context.Context, tx *sql.Tx, rows []duc
 	return nil
 }
 
-func (s *DucoStore) insertBoxNodeRows(ctx context.Context, tx *sql.Tx, rows []ducoBoxNodeRow) error {
+func (s *DucoStore) insertBoxNodeRows(ctx context.Context, tx *sql.Tx, rows []domain.DucoNodeBoxStatus) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -184,11 +158,10 @@ func (s *DucoStore) insertBoxNodeRows(ctx context.Context, tx *sql.Tx, rows []du
 	}
 	defer func() { _ = stmt.Close() }()
 
-	for _, r := range rows {
-		d := r.node
+	for _, d := range rows {
 		_, err = stmt.ExecContext(
 			ctx,
-			r.ts, d.Node, d.Location, d.DevType, d.Netw, d.Serialnb, d.Swversion,
+			d.ReadingTime, d.Node, d.Location, d.DevType, d.Netw, d.Serialnb, d.Swversion,
 			d.Mode, d.State, d.Trgt, d.Actl, d.Co2, d.Temp, d.Rh,
 			d.Snsr, d.Cerr, d.Ovrl, d.Cntdwn, d.Show, d.Link,
 		)
@@ -199,7 +172,7 @@ func (s *DucoStore) insertBoxNodeRows(ctx context.Context, tx *sql.Tx, rows []du
 	return nil
 }
 
-func (s *DucoStore) insertValveRows(ctx context.Context, tx *sql.Tx, rows []ducoValveRow) error {
+func (s *DucoStore) insertValveRows(ctx context.Context, tx *sql.Tx, rows []domain.DucoNodeBoxValveStatus) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -216,11 +189,10 @@ func (s *DucoStore) insertValveRows(ctx context.Context, tx *sql.Tx, rows []duco
 	}
 	defer func() { _ = stmt.Close() }()
 
-	for _, r := range rows {
-		d := r.node
+	for _, d := range rows {
 		_, err = stmt.ExecContext(
 			ctx,
-			r.ts, d.Node, d.Location, d.DevType, d.Netw, d.Serialnb, d.Swversion,
+			d.ReadingTime, d.Node, d.Location, d.DevType, d.Netw, d.Serialnb, d.Swversion,
 			d.Mode, d.State, d.Trgt, d.Actl, d.Snsr, d.Cerr, d.Ovrl, d.Cntdwn, d.Show, d.Link,
 		)
 		if err != nil {

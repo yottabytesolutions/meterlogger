@@ -14,38 +14,46 @@ import (
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/qdb"
 )
 
-// TestQuestDBInverterKey stores the same inverter report twice.
-func TestQuestDBInverterKey(t *testing.T) {
+// TestQuestDBSink stores every reading twice and checks that each replaced
+// itself.
+func TestQuestDBSink(t *testing.T) {
 	p := paramsFromEnv(t, "QUESTDB", 9009, "", "")
 	cfg := qdb.Config{Host: p.Host, Port: p.Port, HTTPPort: envInt(t, "QUESTDB_HTTP_PORT", 9000)}
-	client, err := qdb.NewDBClient(t.Context(), cfg, testLogger())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-	table := "solar_" + strconv.FormatInt(time.Now().UnixNano(), 10)
-	store := qdb.NewQuestDBSolarWriter(t.Context(), client, table, testLogger())
-	data := solarData()
-	for _, watts := range []int{100, 200} {
-		data.Inverters[0].LastReportedWatts = watts
-		if err = store.StoreSolarData(t.Context(), data); err != nil {
-			t.Fatal(err)
-		}
-		if err = store.Flush(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+	for _, round := range migrationRounds() {
+		t.Run(round, func(t *testing.T) {
+			ctx := t.Context()
+			client, err := qdb.NewDBClient(ctx, cfg, testLogger())
+			if err != nil {
+				t.Fatal(err)
+			}
+			storeFlushClose(ctx, t, sinkStores{
+				heat:    qdb.NewQuestDBHeatTelegramWriter(ctx, client, "heat", testLogger()),
+				grid:    qdb.NewQuestDBGridWriter(ctx, client, "grid", testLogger()),
+				gas:     qdb.NewQuestDBGasWriter(ctx, client, "gas", testLogger()),
+				water:   qdb.NewQuestDBWaterWriter(ctx, client, "water", testLogger()),
+				thermal: qdb.NewQuestDBThermalWriter(ctx, client, "thermal", testLogger()),
+				solar:   qdb.NewQuestDBSolarWriter(ctx, client, "solar", testLogger()),
+				duco:    qdb.NewDucoQuestDBRepository(ctx, client, "duco", testLogger()),
+			})
+		})
 	}
 
-	// QuestDB applies ILP rows asynchronously.
-	var got string
-	for range 50 {
-		got = questDBRows(t, cfg, "SELECT count(), last(Watts) FROM "+table+"_inverters")
-		if got == "[[1,200]]" {
-			return
+	// ILP over TCP confirms nothing: wait until every table has a row, and then
+	// for the rows of the second round.
+	for _, table := range storedTables() {
+		for range 100 {
+			if questDBRows(t, cfg, "SELECT count() FROM "+table) != "[[0]]" {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
 		}
-		time.Sleep(100 * time.Millisecond)
 	}
-	t.Errorf("got count and watts %s, want [[1,200]]", got)
+	time.Sleep(2 * time.Second)
+	for _, table := range storedTables() {
+		if got := questDBRows(t, cfg, "SELECT count() FROM "+table); got != "[[1]]" {
+			t.Errorf("table %s: got %s rows, want 1", table, got)
+		}
+	}
 }
 
 func questDBRows(t *testing.T, cfg qdb.Config, query string) string {

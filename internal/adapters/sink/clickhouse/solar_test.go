@@ -14,7 +14,7 @@ import (
 
 func TestSolarStore_StoreSolarData(t *testing.T) {
 	db, mock := testDB(t)
-	expectMigrationAppliedAt(mock, "clickhouse_solar_solar", 3)
+	expectMigrationAlreadyApplied(mock, "clickhouse_solar_solar")
 
 	store, storeErr := clickhouse.NewSolarStore(context.Background(), db, "solar", testLogger())
 	if storeErr != nil {
@@ -80,7 +80,7 @@ func TestSolarStore_StoreSolarData(t *testing.T) {
 
 func TestSolarStore_FlushAndClose(t *testing.T) {
 	db, mock := testDB(t)
-	expectMigrationAppliedAt(mock, "clickhouse_solar_solar", 3)
+	expectMigrationAlreadyApplied(mock, "clickhouse_solar_solar")
 
 	store, storeErr := clickhouse.NewSolarStore(context.Background(), db, "solar", testLogger())
 	if storeErr != nil {
@@ -99,7 +99,7 @@ func TestSolarStore_FlushAndClose(t *testing.T) {
 
 func TestSolarStore_InverterError(t *testing.T) {
 	db, mock := testDB(t)
-	expectMigrationAppliedAt(mock, "clickhouse_solar_solar", 3)
+	expectMigrationAlreadyApplied(mock, "clickhouse_solar_solar")
 
 	store, storeErr := clickhouse.NewSolarStore(context.Background(), db, "solar", testLogger())
 	if storeErr != nil {
@@ -148,7 +148,7 @@ func TestSolarStore_InverterError(t *testing.T) {
 
 func TestSolarStore_CloseFlushesPending(t *testing.T) {
 	db, mock := testDB(t)
-	expectMigrationAppliedAt(mock, "clickhouse_solar_solar", 3)
+	expectMigrationAlreadyApplied(mock, "clickhouse_solar_solar")
 
 	store, storeErr := clickhouse.NewSolarStore(context.Background(), db, "solar", testLogger())
 	if storeErr != nil {

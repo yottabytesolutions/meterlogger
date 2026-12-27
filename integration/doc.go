@@ -17,6 +17,6 @@
 //	                   "taosdata" for TDEngine)
 //	<PREFIX>_DB        optional, defaults to "meterlogger"
 //
-// TestQuestDBInverterKey (prefix QUESTDB, plus QUESTDB_HTTP_PORT) is for local
+// TestQuestDBSink (prefix QUESTDB, plus QUESTDB_HTTP_PORT) is for local
 // runs only: QuestDB has no reliable official service-container setup for CI.
 package integration

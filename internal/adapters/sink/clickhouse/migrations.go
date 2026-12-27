@@ -10,17 +10,27 @@ import (
 
 // Table names in the DDL below come from config, not user input.
 
-// gridDemandVersion is the grid schema version that adds the Belgian peak
-// demand columns.
-const gridDemandVersion = 2
+// Columns that identify the device of a row in several tables.
+const (
+	colSerialNo = "serial_no"
+	colNodeID   = "node_id"
+)
 
-// solarInverterVersion is the solar schema version that adds the per-panel
-// electrical columns sourced from device_data.
-const solarInverterVersion = 2
+// Schema versions after the first, which creates the tables.
+const (
+	// gridDemandVersion adds the Belgian peak demand columns.
+	gridDemandVersion = 2
+	// solarInverterVersion adds the per-panel electrical columns sourced from
+	// device_data.
+	solarInverterVersion = 2
 
-// solarInverterKeyVersion is the solar schema version that puts the natural key
-// on the inverter table.
-const solarInverterKeyVersion = 3
+	// The key versions make the time and device identify a row.
+	heatKeyVersion      = 2
+	gridKeyVersion      = 3
+	subdeviceKeyVersion = 2
+	solarKeyVersion     = 3
+	ducoKeyVersion      = 2
+)
 
 func heatMigrations(db *sql.DB, table string) []schemastore.Migration {
 	return []schemastore.Migration{
@@ -49,6 +59,7 @@ func heatMigrations(db *sql.DB, table string) []schemastore.Migration {
 				return err
 			},
 		},
+		addKeyMigration(db, heatKeyVersion, deviceTable{table, colSerialNo}),
 	}
 }
 
@@ -109,6 +120,7 @@ func gridMigrations(db *sql.DB, table string) []schemastore.Migration {
 				return err
 			},
 		},
+		addKeyMigration(db, gridKeyVersion, deviceTable{table, colSerialNo}),
 	}
 }
 
@@ -133,6 +145,7 @@ func gasMigrations(db *sql.DB, table string) []schemastore.Migration {
 				return err
 			},
 		},
+		addKeyMigration(db, subdeviceKeyVersion, deviceTable{table, colSerialNo}),
 	}
 }
 
@@ -157,6 +170,7 @@ func waterMigrations(db *sql.DB, table string) []schemastore.Migration {
 				return err
 			},
 		},
+		addKeyMigration(db, subdeviceKeyVersion, deviceTable{table, colSerialNo}),
 	}
 }
 
@@ -181,6 +195,7 @@ func thermalMigrations(db *sql.DB, table string) []schemastore.Migration {
 				return err
 			},
 		},
+		addKeyMigration(db, subdeviceKeyVersion, deviceTable{table, colSerialNo}),
 	}
 }
 
@@ -250,13 +265,10 @@ func solarMigrations(db *sql.DB, table string) []schemastore.Migration {
 				return err
 			},
 		},
-		{
-			Version:     solarInverterKeyVersion,
-			Description: "replace inverter rows with the same key",
-			Up: func(ctx context.Context) error {
-				return replaceRowsByKey(ctx, db, table+"_inverters", "ts, inverter_serial")
-			},
-		},
+		addKeyMigration(db, solarKeyVersion,
+			deviceTable{table, "envoy_serial"},
+			deviceTable{table + "_inverters", "inverter_serial"},
+		),
 	}
 }
 
@@ -381,20 +393,48 @@ func ducoMigrations(db *sql.DB, base string) []schemastore.Migration {
 				return nil
 			},
 		},
+		addKeyMigration(db, ducoKeyVersion,
+			deviceTable{base + "_box_general", "rf_home_id"},
+			deviceTable{base + "_node", colNodeID},
+			deviceTable{base + "_box_node", colNodeID},
+			deviceTable{base + "_valve", colNodeID},
+		),
 	}
 }
 
-// replaceRowsByKey changes the engine of a table, so that ClickHouse keeps only
-// the last row per key when it merges parts. An engine cannot be altered, so
-// this swaps in a copy. It can start over after any step.
-func replaceRowsByKey(ctx context.Context, db *sql.DB, table, key string) error {
-	keyed := table + "_keyed"
+// deviceTable names a table and the column that identifies the device of a row.
+type deviceTable struct {
+	name   string
+	device string
+}
+
+// addKeyMigration makes ClickHouse keep only the last row per time and device
+// when it merges parts.
+func addKeyMigration(db *sql.DB, version int, tables ...deviceTable) schemastore.Migration {
+	return schemastore.Migration{
+		Version:     version,
+		Description: "identify rows by time and device",
+		Up: func(ctx context.Context) error {
+			for _, t := range tables {
+				if err := addKey(ctx, db, t); err != nil {
+					return fmt.Errorf("table %s: %w", t.name, err)
+				}
+			}
+			return nil
+		},
+	}
+}
+
+// addKey swaps in a copy, since the engine of a table cannot be altered. It can
+// start over after any step.
+func addKey(ctx context.Context, db *sql.DB, t deviceTable) error {
+	keyed := t.name + "_keyed"
 	for _, statement := range []string{
 		"DROP TABLE IF EXISTS " + keyed,
-		fmt.Sprintf("CREATE TABLE %s AS %s ENGINE = ReplacingMergeTree ORDER BY (%s)", keyed, table, key),
+		fmt.Sprintf("CREATE TABLE %s AS %s ENGINE = ReplacingMergeTree ORDER BY (ts, %s)", keyed, t.name, t.device),
 		//nolint:unqueryvet // a copy must include columns that users added
-		fmt.Sprintf("INSERT INTO %s SELECT * FROM %s", keyed, table),
-		fmt.Sprintf("EXCHANGE TABLES %s AND %s", keyed, table),
+		fmt.Sprintf("INSERT INTO %s SELECT * FROM %s", keyed, t.name),
+		fmt.Sprintf("EXCHANGE TABLES %s AND %s", keyed, t.name),
 		"DROP TABLE " + keyed,
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {

@@ -71,7 +71,7 @@ func TestHeatStore_InsertArgs(t *testing.T) {
 func TestGridStore_InsertArgs(t *testing.T) {
 	dc := dialectCases()[0]
 	db, mock := testDB(t, dc.dialect)
-	expectMigrationAppliedAt(mock, dc, "postgres_grid_grid", latestGridVersion)
+	expectMigrationAlreadyApplied(mock, dc, "postgres_grid_grid")
 	store, err := sqlsink.NewGridStore(context.Background(), db, "grid", testLogger())
 	if err != nil {
 		t.Fatalf("NewGridStore: %v", err)
@@ -117,7 +117,7 @@ func TestGridStore_InsertArgs(t *testing.T) {
 func TestGridStore_ZeroDemandTimeIsNull(t *testing.T) {
 	dc := dialectCases()[0]
 	db, mock := testDB(t, dc.dialect)
-	expectMigrationAppliedAt(mock, dc, "postgres_grid_grid", latestGridVersion)
+	expectMigrationAlreadyApplied(mock, dc, "postgres_grid_grid")
 	store, err := sqlsink.NewGridStore(context.Background(), db, "grid", testLogger())
 	if err != nil {
 		t.Fatalf("NewGridStore: %v", err)
@@ -315,7 +315,7 @@ func TestThermalStore_FlushAndCloseAreNoOps(t *testing.T) {
 func TestSolarStore_InsertArgs(t *testing.T) {
 	dc := dialectCases()[0]
 	db, mock := testDB(t, dc.dialect)
-	expectMigrationAppliedAt(mock, dc, "postgres_solar_solar", latestSolarVersion)
+	expectMigrationAlreadyApplied(mock, dc, "postgres_solar_solar")
 	store, err := sqlsink.NewSolarStore(context.Background(), db, "solar", testLogger())
 	if err != nil {
 		t.Fatalf("NewSolarStore: %v", err)
@@ -350,7 +350,7 @@ func TestSolarStore_InsertArgs(t *testing.T) {
 func TestSolarStore_InverterErrorContinues(t *testing.T) {
 	dc := dialectCases()[0]
 	db, mock := testDB(t, dc.dialect)
-	expectMigrationAppliedAt(mock, dc, "postgres_solar_solar", latestSolarVersion)
+	expectMigrationAlreadyApplied(mock, dc, "postgres_solar_solar")
 	store, err := sqlsink.NewSolarStore(context.Background(), db, "solar", testLogger())
 	if err != nil {
 		t.Fatalf("NewSolarStore: %v", err)
@@ -375,7 +375,9 @@ func TestSolarStore_InverterErrorContinues(t *testing.T) {
 
 func TestDucoStore_BoxStatusInsertArgs(t *testing.T) {
 	store, mock := newDucoStore(t, dialectCases()[0])
+	readingTime := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	status := domain.DucoBoxStatus{
+		ReadingTime: readingTime,
 		EnergyFan: domain.EnergyFan{
 			ExhaustFanSpeed: 1200, SupplyFanSpeed: 1100,
 			ExhaustFanPwmPercentage: 45, SupplyFanPwmPercentage: 40,
@@ -389,7 +391,7 @@ func TestDucoStore_BoxStatusInsertArgs(t *testing.T) {
 	}
 	mock.ExpectExec("INSERT INTO duco_box_general").
 		WithArgs(
-			sqlmock.AnyArg(), "rf1",
+			readingTime, "rf1",
 			1200, 1100, 45, 40,
 			1, 90, true,
 			18, 20, 5, 17,
@@ -406,8 +408,10 @@ func TestDucoStore_BoxStatusInsertArgs(t *testing.T) {
 
 func TestDucoStore_NodeInsertArgs(t *testing.T) {
 	store, mock := newDucoStore(t, dialectCases()[0])
+	readingTime := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	base := domain.BaseDucoNodeStatus{
-		Node: 2, DevType: "SENS", Netw: "rf", Location: "hall", State: "auto",
+		ReadingTime: readingTime,
+		Node:        2, DevType: "SENS", Netw: "rf", Location: "hall", State: "auto",
 		Cntdwn: 1, Mode: "AUTO", Ovrl: 3, Snsr: 4, Cerr: 5,
 		Swversion: "1.2", Serialnb: "sn2", Show: 6, Link: 7,
 	}
@@ -419,7 +423,7 @@ func TestDucoStore_NodeInsertArgs(t *testing.T) {
 		}
 		mock.ExpectExec("INSERT INTO duco_node").
 			WithArgs(
-				sqlmock.AnyArg(), 2, "hall", "SENS", "rf", "sn2", "1.2",
+				readingTime, 2, "hall", "SENS", "rf", "sn2", "1.2",
 				"AUTO", "auto", 450.0, 21.5, 55.5, -60, -70, 1,
 				4, 5, 3, 1, 6, 7,
 			).
@@ -436,7 +440,7 @@ func TestDucoStore_NodeInsertArgs(t *testing.T) {
 		}
 		mock.ExpectExec("INSERT INTO duco_box_node").
 			WithArgs(
-				sqlmock.AnyArg(), 2, "hall", "SENS", "rf", "sn2", "1.2",
+				readingTime, 2, "hall", "SENS", "rf", "sn2", "1.2",
 				"AUTO", "auto", 50, 48, 400.0, 20.5, 51.0,
 				4, 5, 3, 1, 6, 7,
 			).
@@ -450,7 +454,7 @@ func TestDucoStore_NodeInsertArgs(t *testing.T) {
 		node := domain.DucoNodeBoxValveStatus{BaseDucoNodeStatus: base, Trgt: 30, Actl: 28}
 		mock.ExpectExec("INSERT INTO duco_valve").
 			WithArgs(
-				sqlmock.AnyArg(), 2, "hall", "SENS", "rf", "sn2", "1.2",
+				readingTime, 2, "hall", "SENS", "rf", "sn2", "1.2",
 				"AUTO", "auto", 30, 28,
 				4, 5, 3, 1, 6, 7,
 			).
@@ -512,7 +516,7 @@ func TestStore_ErrorPaths(t *testing.T) {
 
 	t.Run("grid", func(t *testing.T) {
 		db, mock := testDB(t, dc.dialect)
-		expectMigrationAppliedAt(mock, dc, "postgres_grid_grid", latestGridVersion)
+		expectMigrationAlreadyApplied(mock, dc, "postgres_grid_grid")
 		store, err := sqlsink.NewGridStore(context.Background(), db, "grid", testLogger())
 		if err != nil {
 			t.Fatalf("NewGridStore: %v", err)
@@ -533,7 +537,7 @@ func TestStore_ErrorPaths(t *testing.T) {
 
 	t.Run("solar main", func(t *testing.T) {
 		db, mock := testDB(t, dc.dialect)
-		expectMigrationAppliedAt(mock, dc, "postgres_solar_solar", latestSolarVersion)
+		expectMigrationAlreadyApplied(mock, dc, "postgres_solar_solar")
 		store, err := sqlsink.NewSolarStore(context.Background(), db, "solar", testLogger())
 		if err != nil {
 			t.Fatalf("NewSolarStore: %v", err)
@@ -584,15 +588,15 @@ func TestStores_FlushAndCloseAreNoOps(t *testing.T) {
 
 func TestSolarStore_ReplacesInverterReport(t *testing.T) {
 	clauses := map[string]string{
-		"postgres":    `ON CONFLICT \("ts", "inverter_serial"\) DO UPDATE SET .*"watts" = EXCLUDED."watts"`,
-		"timescaledb": `ON CONFLICT \("ts", "inverter_serial"\) DO UPDATE SET .*"watts" = EXCLUDED."watts"`,
-		"mysql":       "ON DUPLICATE KEY UPDATE .*`watts` = VALUES\\(`watts`\\)",
-		"tdengine":    `VALUES \([?, ]+\)$`,
+		postgresPrefix: `ON CONFLICT \("ts", "inverter_serial"\) DO UPDATE SET .*"watts" = EXCLUDED."watts"`,
+		"timescaledb":  `ON CONFLICT \("ts", "inverter_serial"\) DO UPDATE SET .*"watts" = EXCLUDED."watts"`,
+		mysqlPrefix:    "ON DUPLICATE KEY UPDATE .*`watts` = VALUES\\(`watts`\\)",
+		"tdengine":     `VALUES \([?, ]+\)$`,
 	}
 	for _, dc := range dialectCases() {
 		t.Run(dc.prefix, func(t *testing.T) {
 			db, mock := testDB(t, dc.dialect)
-			expectMigrationAppliedAt(mock, dc, dc.prefix+"_solar_solar", latestSolarVersion)
+			expectMigrationAlreadyApplied(mock, dc, dc.prefix+"_solar_solar")
 			store, err := sqlsink.NewSolarStore(t.Context(), db, "solar", testLogger())
 			if err != nil {
 				t.Fatalf("NewSolarStore: %v", err)
@@ -611,27 +615,61 @@ func TestSolarStore_ReplacesInverterReport(t *testing.T) {
 	}
 }
 
-func TestNewSolarStore_KeyMigrationError(t *testing.T) {
+func TestAddKey_RemovesDuplicates(t *testing.T) {
+	const deleteDuplicates = "DELETE FROM m older USING m newer"
+	deduplicate := map[string]func(mock sqlmock.Sqlmock){
+		postgresPrefix: func(mock sqlmock.Sqlmock) {
+			mock.ExpectBegin()
+			mock.ExpectExec(deleteDuplicates).WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectExec(postgresAddKey("m", colSerialNo)).WillReturnResult(sqlmock.NewResult(0, 0))
+			mock.ExpectCommit()
+		},
+		mysqlPrefix: func(mock sqlmock.Sqlmock) {
+			for _, statement := range []string{
+				"DROP TABLE IF EXISTS m_keyed, m_unkeyed",
+				"CREATE TABLE m_keyed LIKE m",
+				mysqlAddKey("m_keyed", colSerialNo),
+				`REPLACE INTO m_keyed SELECT \* FROM m`,
+				"RENAME TABLE m TO m_unkeyed, m_keyed TO m",
+				"DROP TABLE m_unkeyed",
+			} {
+				mock.ExpectExec(statement).WillReturnResult(sqlmock.NewResult(0, 0))
+			}
+		},
+	}
+	deduplicate["timescaledb"] = deduplicate[postgresPrefix]
 	for _, dc := range dialectCases() {
 		if dc.addKey == nil {
 			continue
 		}
 		t.Run(dc.prefix, func(t *testing.T) {
 			db, mock := testDB(t, dc.dialect)
-			expectMigrationAppliedAt(mock, dc, dc.prefix+"_solar_m", latestSolarVersion-1)
-			if dc.transactional {
-				mock.ExpectBegin()
-			}
-			mock.ExpectExec(dc.addKey[0]).WillReturnError(errTest)
-			if dc.transactional {
-				mock.ExpectRollback()
-			}
-			if _, err := sqlsink.NewSolarStore(t.Context(), db, "m", testLogger()); !errors.Is(err, errTest) {
-				t.Errorf("NewSolarStore error = %v, want %v", err, errTest)
+			expectMigrationAppliedAt(mock, dc, dc.prefix+"_heat_m", 1)
+			mock.ExpectExec(dc.addKey("m", colSerialNo)).WillReturnError(errTest)
+			deduplicate[dc.prefix](mock)
+			mock.ExpectExec("INSERT INTO meterlogger_schema_migrations").WillReturnResult(sqlmock.NewResult(1, 1))
+			if _, err := sqlsink.NewHeatStore(t.Context(), db, "m", testLogger()); err != nil {
+				t.Errorf("NewHeatStore: %v", err)
 			}
 			if metErr := mock.ExpectationsWereMet(); metErr != nil {
 				t.Error(metErr)
 			}
 		})
+	}
+}
+
+func TestAddKey_RollsBack(t *testing.T) {
+	dc := dialectCases()[0]
+	db, mock := testDB(t, dc.dialect)
+	expectMigrationAppliedAt(mock, dc, "postgres_heat_m", 1)
+	mock.ExpectExec("CREATE UNIQUE INDEX").WillReturnError(errors.New("duplicate rows"))
+	mock.ExpectBegin()
+	mock.ExpectExec("DELETE FROM m").WillReturnError(errTest)
+	mock.ExpectRollback()
+	if _, err := sqlsink.NewHeatStore(t.Context(), db, "m", testLogger()); !errors.Is(err, errTest) {
+		t.Errorf("NewHeatStore error = %v, want %v", err, errTest)
+	}
+	if metErr := mock.ExpectationsWereMet(); metErr != nil {
+		t.Error(metErr)
 	}
 }

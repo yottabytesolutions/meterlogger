@@ -69,18 +69,14 @@ func (w *SolarWriter) Flush(ctx context.Context) error {
 	return w.client.Flush(ctx)
 }
 
-// NewQuestDBSolarWriter creates a solar writer. Without access to the HTTP API
-// it still works, but a retry can then store an inverter report twice.
 func NewQuestDBSolarWriter(
 	ctx context.Context,
 	client *DBClient,
 	table string,
 	logger *slog.Logger,
 ) *SolarWriter {
-	err := newSQLAPI(client.cfg).replaceRowsByKey(ctx, table+"_inverters", "InverterSerialNumber")
-	if err != nil {
-		logger.WarnContext(ctx, "questdb: cannot prevent duplicate inverter rows", slog.Any("error", err))
-	}
+	client.replaceRowsByKey(ctx, table, "EnvoySerialNumber")
+	client.replaceRowsByKey(ctx, table+"_inverters", "InverterSerialNumber")
 	return &SolarWriter{
 		client: client,
 		table:  table,

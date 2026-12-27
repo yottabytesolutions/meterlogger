@@ -2,6 +2,7 @@ package ducobox
 
 import (
 	"strings"
+	"time"
 
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
@@ -118,8 +119,9 @@ type rfSensorStatusDTO struct {
 	RssiN2H int     `json:"rssi_n2h"`
 }
 
-func mapBoxStatus(dto ducoBoxStatusDTO) domain.DucoBoxStatus {
+func mapBoxStatus(dto ducoBoxStatusDTO, readingTime time.Time) domain.DucoBoxStatus {
 	return domain.DucoBoxStatus{
+		ReadingTime: readingTime,
 		EnergyCalib: domain.EnergyCalib{
 			CalibKinZone1:       dto.EnergyCalib.CalibKinZone1,
 			CalibKinZone2:       dto.EnergyCalib.CalibKinZone2,
@@ -171,33 +173,34 @@ func mapBoxStatus(dto ducoBoxStatusDTO) domain.DucoBoxStatus {
 	}
 }
 
-func mapBaseNodeStatus(dto baseNodeStatusDTO) domain.BaseDucoNodeStatus {
+func mapBaseNodeStatus(dto baseNodeStatusDTO, readingTime time.Time) domain.BaseDucoNodeStatus {
 	return domain.BaseDucoNodeStatus{
-		Node:      dto.Node,
-		DevType:   dto.DevType,
-		SubType:   dto.SubType,
-		Netw:      dto.Netw,
-		Addr:      dto.Addr,
-		Sub:       dto.Sub,
-		Prnt:      dto.Prnt,
-		Asso:      dto.Asso,
-		Location:  dto.Location,
-		State:     dto.State,
-		Cntdwn:    dto.Cntdwn,
-		Mode:      dto.Mode,
-		Ovrl:      dto.Ovrl,
-		Snsr:      dto.Snsr,
-		Cerr:      dto.Cerr,
-		Swversion: dto.Swversion,
-		Serialnb:  dto.Serialnb,
-		Show:      dto.Show,
-		Link:      dto.Link,
+		ReadingTime: readingTime,
+		Node:        dto.Node,
+		DevType:     dto.DevType,
+		SubType:     dto.SubType,
+		Netw:        dto.Netw,
+		Addr:        dto.Addr,
+		Sub:         dto.Sub,
+		Prnt:        dto.Prnt,
+		Asso:        dto.Asso,
+		Location:    dto.Location,
+		State:       dto.State,
+		Cntdwn:      dto.Cntdwn,
+		Mode:        dto.Mode,
+		Ovrl:        dto.Ovrl,
+		Snsr:        dto.Snsr,
+		Cerr:        dto.Cerr,
+		Swversion:   dto.Swversion,
+		Serialnb:    dto.Serialnb,
+		Show:        dto.Show,
+		Link:        dto.Link,
 	}
 }
 
-func mapNodeBoxStatus(dto nodeBoxStatusDTO) domain.DucoNodeBoxStatus {
+func mapNodeBoxStatus(dto nodeBoxStatusDTO, readingTime time.Time) domain.DucoNodeBoxStatus {
 	return domain.DucoNodeBoxStatus{
-		BaseDucoNodeStatus: mapBaseNodeStatus(dto.baseNodeStatusDTO),
+		BaseDucoNodeStatus: mapBaseNodeStatus(dto.baseNodeStatusDTO, readingTime),
 		Trgt:               dto.Trgt,
 		Actl:               dto.Actl,
 		Rh:                 dto.Rh,
@@ -206,9 +209,9 @@ func mapNodeBoxStatus(dto nodeBoxStatusDTO) domain.DucoNodeBoxStatus {
 	}
 }
 
-func mapNodeBoxValveStatus(dto nodeBoxValveStatusDTO) domain.DucoNodeBoxValveStatus {
+func mapNodeBoxValveStatus(dto nodeBoxValveStatusDTO, readingTime time.Time) domain.DucoNodeBoxValveStatus {
 	return domain.DucoNodeBoxValveStatus{
-		BaseDucoNodeStatus: mapBaseNodeStatus(dto.baseNodeStatusDTO),
+		BaseDucoNodeStatus: mapBaseNodeStatus(dto.baseNodeStatusDTO, readingTime),
 		Trgt:               dto.Trgt,
 		Actl:               dto.Actl,
 	}
@@ -216,9 +219,9 @@ func mapNodeBoxValveStatus(dto nodeBoxValveStatusDTO) domain.DucoNodeBoxValveSta
 
 // mapRFSensorStatus maps the DTO and applies device-type validation
 // (swaps sensor readings when the device type and non-zero field don't match).
-func mapRFSensorStatus(dto rfSensorStatusDTO) domain.DucoRFSensorStatus {
+func mapRFSensorStatus(dto rfSensorStatusDTO, readingTime time.Time) domain.DucoRFSensorStatus {
 	result := domain.DucoRFSensorStatus{
-		BaseDucoNodeStatus: mapBaseNodeStatus(dto.baseNodeStatusDTO),
+		BaseDucoNodeStatus: mapBaseNodeStatus(dto.baseNodeStatusDTO, readingTime),
 		Temp:               dto.Temp,
 		Co2:                dto.Co2,
 		Rh:                 dto.Rh,

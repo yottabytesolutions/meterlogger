@@ -52,7 +52,7 @@ func buildHeatSinks(
 ) []domain.HeatMeterRepository {
 	return buildSourceSinks(ctx, l, healthSrv, dbs, cfg.Heat.Measurement,
 		func(c *qdb.DBClient, m string, l *slog.Logger) domain.HeatMeterRepository {
-			return qdb.NewQuestDBHeatTelegramWriter(c, m, l)
+			return qdb.NewQuestDBHeatTelegramWriter(ctx, c, m, l)
 		},
 		func(c *mqtt.Client, m string, l *slog.Logger) domain.HeatMeterRepository {
 			return mqtt.NewHeatWriter(c, m, l)

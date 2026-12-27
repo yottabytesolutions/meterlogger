@@ -94,7 +94,7 @@ func (dr *DucoReader) ReadBoxStatus(ctx context.Context) (domain.DucoBoxStatus, 
 		return domain.DucoBoxStatus{}, unmarshalErr
 	}
 	dr.Logger.DebugContext(ctx, "Successfully fetched DucoBox status")
-	return mapBoxStatus(dto), nil
+	return mapBoxStatus(dto, time.Now()), nil
 }
 
 // ReadNodeStatus fetches a single node's status by ID.
@@ -106,7 +106,7 @@ func (dr *DucoReader) ReadNodeStatus(ctx context.Context, nodeID int) (domain.Du
 		dr.Logger.ErrorContext(ctx, "Failed to fetch node data", slog.Int("nodeID", nodeID), slog.Any("error", err))
 		return nil, err
 	}
-	nodeData, parseErr := ParseDucoNodeStatus(body)
+	nodeData, parseErr := ParseDucoNodeStatus(body, time.Now())
 	if parseErr != nil {
 		if errors.Is(parseErr, domain.ErrUnknownDevType) {
 			dr.Logger.DebugContext(ctx, "Skipping unknown node")
@@ -143,7 +143,7 @@ func (dr *DucoReader) doGet(ctx context.Context, url string) ([]byte, error) {
 }
 
 // ParseDucoNodeStatus parses the node data and returns the appropriate struct.
-func ParseDucoNodeStatus(data []byte) (domain.DucoNodeStatus, error) {
+func ParseDucoNodeStatus(data []byte, readingTime time.Time) (domain.DucoNodeStatus, error) {
 	var base baseNodeStatusDTO
 	if err := json.Unmarshal(data, &base); err != nil {
 		return nil, err
@@ -155,19 +155,19 @@ func ParseDucoNodeStatus(data []byte) (domain.DucoNodeStatus, error) {
 		if err := json.Unmarshal(data, &dto); err != nil {
 			return nil, err
 		}
-		return mapNodeBoxStatus(dto), nil
+		return mapNodeBoxStatus(dto, readingTime), nil
 	case devTypeValve:
 		var dto nodeBoxValveStatusDTO
 		if err := json.Unmarshal(data, &dto); err != nil {
 			return nil, err
 		}
-		return mapNodeBoxValveStatus(dto), nil
+		return mapNodeBoxValveStatus(dto, readingTime), nil
 	case devTypeUCCO2, devTypeUCRH:
 		var dto rfSensorStatusDTO
 		if err := json.Unmarshal(data, &dto); err != nil {
 			return nil, err
 		}
-		return mapRFSensorStatus(dto), nil
+		return mapRFSensorStatus(dto, readingTime), nil
 	default:
 		return nil, fmt.Errorf("%w: %s", domain.ErrUnknownDevType, base.DevType)
 	}

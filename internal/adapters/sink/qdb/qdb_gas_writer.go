@@ -18,7 +18,13 @@ type QuestDBGasWriter struct {
 }
 
 // NewQuestDBGasWriter creates a gas reading writer for the given measurement.
-func NewQuestDBGasWriter(client *DBClient, measurement string, logger *slog.Logger) *QuestDBGasWriter {
+func NewQuestDBGasWriter(
+	ctx context.Context,
+	client *DBClient,
+	measurement string,
+	logger *slog.Logger,
+) *QuestDBGasWriter {
+	client.replaceRowsByKey(ctx, measurement, "serial_no")
 	return &QuestDBGasWriter{
 		client:      client,
 		measurement: measurement,

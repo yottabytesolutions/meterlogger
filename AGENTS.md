@@ -21,6 +21,8 @@ when suppression is genuinely the right call and always include a short justific
   type runs. Config uses `Enabled: true` flags to document which sources exist.
 - **All enabled sinks receive every write concurrently** via `internal/adapters/sink/multisink/`.
   At least one sink must be enabled.
+- **Storing a reading is idempotent.** The time and device of a reading are the key of every table,
+  and the reader sets the time once. Leave duplicates to the database, not to state in a service.
 - **Fail-fast error handling.** On a non-recoverable error, send `SIGTERM` (via `processKiller()`)
   and return. Do not swallow errors and keep running.
 

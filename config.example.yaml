@@ -30,7 +30,7 @@ QuestDB:
   Enabled: true
   Host: questdb
   Port: 9009
-  HTTPPort: 9000 # only used for solar
+  HTTPPort: 9000 # sets the table keys
   User: admin
   Password: quest
   # Rows are held in memory while QuestDB is unreachable and replayed when it

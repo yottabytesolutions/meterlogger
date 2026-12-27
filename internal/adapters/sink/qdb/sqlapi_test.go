@@ -3,35 +3,56 @@ package qdb
 import (
 	"bytes"
 	"log/slog"
+	"maps"
+	"regexp"
 	"strings"
 	"testing"
 )
 
-func TestNewQuestDBSolarWriter_ReplacesInverterRowsByKey(t *testing.T) {
+func TestWriters_IdentifyRowsByTimeAndDevice(t *testing.T) {
 	api := &fakeHTTPAPI{}
 	client, _ := newTestDBClient()
 	client.cfg = startHTTPAPI(t, api)
 
+	NewQuestDBHeatTelegramWriter(t.Context(), client, "heat", testLogger())
+	NewQuestDBGridWriter(t.Context(), client, "grid", testLogger())
+	NewQuestDBGasWriter(t.Context(), client, "gas", testLogger())
+	NewQuestDBWaterWriter(t.Context(), client, "water", testLogger())
+	NewQuestDBThermalWriter(t.Context(), client, "thermal", testLogger())
 	NewQuestDBSolarWriter(t.Context(), client, "solar", testLogger())
+	NewDucoQuestDBRepository(t.Context(), client, "duco", testLogger())
 
-	want := `ALTER TABLE "solar_inverters" DEDUP ENABLE UPSERT KEYS(timestamp, InverterSerialNumber)`
-	if len(api.queries) != 2 || !strings.HasPrefix(api.queries[0], `CREATE TABLE IF NOT EXISTS "solar_inverters"`) ||
-		api.queries[1] != want {
-		t.Errorf("queries = %q", api.queries)
+	upsertKeys := regexp.MustCompile(`^ALTER TABLE "(\w+)" DEDUP ENABLE UPSERT KEYS\(timestamp, (\w+)\)$`)
+	got := map[string]string{}
+	for _, query := range api.queries {
+		if match := upsertKeys.FindStringSubmatch(query); match != nil {
+			got[match[1]] = match[2]
+		}
+	}
+	const subdevice, node = "serial_no", "node"
+	want := map[string]string{
+		"heat": "serial", "grid": "Serienummer",
+		"gas": subdevice, "water": subdevice, "thermal": subdevice,
+		"solar": "EnvoySerialNumber", "solar_inverters": "InverterSerialNumber",
+		"duco_box_general": "rfHomeId", "duco_node": node, "duco_box_node": node, "duco_valve": node,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("keys = %v, want %v", got, want)
 	}
 	if api.denied {
 		t.Error("query without the QuestDB credentials")
 	}
 }
 
-func TestNewQuestDBSolarWriter_WarnsWithoutHTTPAPI(t *testing.T) {
-	client, _ := newTestDBClient()
-	client.cfg = startHTTPAPI(t, &fakeHTTPAPI{answers: map[string]string{"DEDUP": `{"error":"not a WAL table"}`}})
+func TestReplaceRowsByKey_WarnsWithoutHTTPAPI(t *testing.T) {
 	var log bytes.Buffer
+	client, _ := newTestDBClient()
+	client.logger = slog.New(slog.NewTextHandler(&log, nil))
+	client.cfg = startHTTPAPI(t, &fakeHTTPAPI{answers: map[string]string{"DEDUP": `{"error":"not a WAL table"}`}})
 
-	writer := NewQuestDBSolarWriter(t.Context(), client, "solar", slog.New(slog.NewTextHandler(&log, nil)))
+	client.replaceRowsByKey(t.Context(), "solar", "EnvoySerialNumber")
 
-	if writer == nil || !strings.Contains(log.String(), "not a WAL table") {
-		t.Errorf("writer = %v, log = %q", writer, log.String())
+	if !strings.Contains(log.String(), "not a WAL table") {
+		t.Errorf("log = %q", log.String())
 	}
 }

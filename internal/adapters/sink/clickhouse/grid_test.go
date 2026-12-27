@@ -14,7 +14,7 @@ import (
 
 func TestGridStore_StoreGridTelegram(t *testing.T) {
 	db, mock := testDB(t)
-	expectMigrationAppliedAt(mock, "clickhouse_grid_grid", 2)
+	expectMigrationAlreadyApplied(mock, "clickhouse_grid_grid")
 
 	store, storeErr := clickhouse.NewGridStore(context.Background(), db, "grid", testLogger())
 	if storeErr != nil {
@@ -81,9 +81,10 @@ func TestGridStore_StoreGridTelegram(t *testing.T) {
 	}
 }
 
+//nolint:dupl // the stores share the same shape but persist distinct domain types
 func TestGridStore_FlushErrorRequeues(t *testing.T) {
 	db, mock := testDB(t)
-	expectMigrationAppliedAt(mock, "clickhouse_grid_grid", 2)
+	expectMigrationAlreadyApplied(mock, "clickhouse_grid_grid")
 
 	store, storeErr := clickhouse.NewGridStore(context.Background(), db, "grid", testLogger())
 	if storeErr != nil {
@@ -114,7 +115,7 @@ func TestGridStore_FlushErrorRequeues(t *testing.T) {
 
 func TestGridStore_CloseFlushesPending(t *testing.T) {
 	db, mock := testDB(t)
-	expectMigrationAppliedAt(mock, "clickhouse_grid_grid", 2)
+	expectMigrationAlreadyApplied(mock, "clickhouse_grid_grid")
 
 	store, storeErr := clickhouse.NewGridStore(context.Background(), db, "grid", testLogger())
 	if storeErr != nil {
@@ -138,7 +139,7 @@ func TestGridStore_CloseFlushesPending(t *testing.T) {
 
 func TestGridStore_FlushAndClose(t *testing.T) {
 	db, mock := testDB(t)
-	expectMigrationAppliedAt(mock, "clickhouse_grid_grid", 2)
+	expectMigrationAlreadyApplied(mock, "clickhouse_grid_grid")
 
 	store, storeErr := clickhouse.NewGridStore(context.Background(), db, "grid", testLogger())
 	if storeErr != nil {

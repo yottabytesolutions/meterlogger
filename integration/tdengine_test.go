@@ -3,7 +3,7 @@
 package integration
 
 import (
-	"database/sql"
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -13,56 +13,41 @@ import (
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
-func openTDEngine(t *testing.T) (*tdengine.DB, *sql.DB) {
+func tdengineParams(t *testing.T) dbParams {
 	t.Helper()
-	p := paramsFromEnv(t, "TDENGINE", 6041, "root", "taosdata")
-	db, err := tdengine.New(t.Context(), tdengine.Config{
-		Host: p.Host, Port: p.Port, User: p.User, Password: p.Password, Database: p.Database,
-	}, testLogger())
-	if err != nil {
-		t.Fatalf("tdengine.New: %v", err)
-	}
-	t.Cleanup(func() { closeDB(t, db) })
-	raw, err := sql.Open(
-		sqlsink.TDEngineDriver, fmt.Sprintf("%s:%s@http(%s:%d)/%s", p.User, p.Password, p.Host, p.Port, p.Database),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { closeDB(t, raw) })
-	return db, raw
+	return paramsFromEnv(t, "TDENGINE", 6041, "root", "taosdata")
 }
 
-// TestTDEngineSink is the PostgreSQL flow against a TDEngine server.
+func openTDEngine(ctx context.Context, p dbParams) (*sqlsink.DB, error) {
+	return tdengine.New(ctx, tdengine.Config{
+		Host: p.Host, Port: p.Port, User: p.User, Password: p.Password, Database: p.Database,
+	}, testLogger())
+}
+
+func tdengineDSN(p dbParams) string {
+	return fmt.Sprintf("%s:%s@http(%s:%d)/%s", p.User, p.Password, p.Host, p.Port, p.Database)
+}
+
 func TestTDEngineSink(t *testing.T) {
-	db, _ := openTDEngine(t)
-	ctors := sqlSinkCtors{
-		heat:  tdengine.NewHeatStore,
-		grid:  tdengine.NewGridStore,
-		solar: tdengine.NewSolarStore,
-		duco:  tdengine.NewDucoStore,
-	}
-	for _, round := range migrationRounds() {
-		t.Run(round, func(t *testing.T) {
-			storeFlushClose(t.Context(), t, newSQLStores(t.Context(), t, db, ctors))
-		})
-	}
+	p := tdengineParams(t)
+	open := func(ctx context.Context) (*sqlsink.DB, error) { return openTDEngine(ctx, p) }
+	testSQLSink(t, open, openRaw(t, sqlsink.TDEngineDriver, tdengineDSN(p)))
 }
 
 // TestTDEngineDeviceKey stores reports of two inverters and two gas meters with
 // the same timestamp, and stores all of them again.
 func TestTDEngineDeviceKey(t *testing.T) {
-	db, raw := openTDEngine(t)
+	p := tdengineParams(t)
 	ctx := t.Context()
+	db, err := openTDEngine(ctx, p)
+	if err != nil {
+		t.Fatalf("tdengine.New: %v", err)
+	}
+	defer closeDB(t, db)
+	raw := openRaw(t, sqlsink.TDEngineDriver, tdengineDSN(p))
 	table := fmt.Sprintf("keyed_%d", time.Now().UnixNano())
-	solar, err := tdengine.NewSolarStore(ctx, db, table, testLogger())
-	if err != nil {
-		t.Fatalf("NewSolarStore: %v", err)
-	}
-	gas, err := sqlsink.NewGasStore(ctx, db, table+"_gas", testLogger())
-	if err != nil {
-		t.Fatalf("NewGasStore: %v", err)
-	}
+	solar := newStore(t, sqlsink.NewSolarStore, db, table)
+	gas := newStore(t, sqlsink.NewGasStore, db, table+"_gas")
 	const phase = `it's \ 1?`
 	for _, value := range []int{100, 200} {
 		data := solarData()

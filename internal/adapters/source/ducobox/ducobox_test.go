@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
@@ -28,7 +29,7 @@ func TestParseDucoNodeStatus_Box(t *testing.T) {
 		t.Fatalf("marshal error: %v", err)
 	}
 
-	result, err := ParseDucoNodeStatus(data)
+	result, err := ParseDucoNodeStatus(data, time.Now())
 	if err != nil {
 		t.Fatalf("ParseDucoNodeStatus(BOX) error: %v", err)
 	}
@@ -51,7 +52,7 @@ func TestParseDucoNodeStatus_BoxLowercase(t *testing.T) {
 			`"location":"","state":"","cntdwn":0,"mode":"","ovrl":0,"snsr":0,"cerr":0,` +
 			`"swversion":"","serialnb":"","show":0,"link":0,"trgt":0,"actl":0,"rh":0,"temp":0,"co2":0}`,
 	)
-	result, err := ParseDucoNodeStatus(data)
+	result, err := ParseDucoNodeStatus(data, time.Now())
 	if err != nil {
 		t.Fatalf("ParseDucoNodeStatus(box lowercase) error: %v", err)
 	}
@@ -72,7 +73,7 @@ func TestParseDucoNodeStatus_VLV(t *testing.T) {
 		t.Fatalf("marshal error: %v", err)
 	}
 
-	result, err := ParseDucoNodeStatus(data)
+	result, err := ParseDucoNodeStatus(data, time.Now())
 	if err != nil {
 		t.Fatalf("ParseDucoNodeStatus(VLV) error: %v", err)
 	}
@@ -97,7 +98,7 @@ func TestParseDucoNodeStatus_UCCO2(t *testing.T) {
 		t.Fatalf("marshal error: %v", err)
 	}
 
-	result, err := ParseDucoNodeStatus(data)
+	result, err := ParseDucoNodeStatus(data, time.Now())
 	if err != nil {
 		t.Fatalf("ParseDucoNodeStatus(UCCO2) error: %v", err)
 	}
@@ -122,7 +123,7 @@ func TestParseDucoNodeStatus_UCRH(t *testing.T) {
 		t.Fatalf("marshal error: %v", err)
 	}
 
-	result, err := ParseDucoNodeStatus(data)
+	result, err := ParseDucoNodeStatus(data, time.Now())
 	if err != nil {
 		t.Fatalf("ParseDucoNodeStatus(UCRH) error: %v", err)
 	}
@@ -143,7 +144,7 @@ func TestParseDucoNodeStatus_UCRH_SwapsValues(t *testing.T) {
 			`"location":"","state":"","cntdwn":0,"mode":"","ovrl":0,"snsr":0,"cerr":0,"swversion":"",` +
 			`"serialnb":"","show":0,"link":0,"temp":0,"co2":75.5,"rh":0,"rssi_n2m":0,"hop_via":0,"rssi_n2h":0}`,
 	)
-	result, err := ParseDucoNodeStatus(data)
+	result, err := ParseDucoNodeStatus(data, time.Now())
 	if err != nil {
 		t.Fatalf("ParseDucoNodeStatus(UCRH swap) error: %v", err)
 	}
@@ -166,14 +167,14 @@ func TestParseDucoNodeStatus_UnknownType(t *testing.T) {
 			`"location":"","state":"","cntdwn":0,"mode":"","ovrl":0,"snsr":0,"cerr":0,"swversion":"",` +
 			`"serialnb":"","show":0,"link":0}`,
 	)
-	_, err := ParseDucoNodeStatus(data)
+	_, err := ParseDucoNodeStatus(data, time.Now())
 	if !errors.Is(err, domain.ErrUnknownDevType) {
 		t.Errorf("ParseDucoNodeStatus(UNKN) error = %v, want domain.ErrUnknownDevType", err)
 	}
 }
 
 func TestParseDucoNodeStatus_InvalidJSON(t *testing.T) {
-	_, err := ParseDucoNodeStatus([]byte(`{invalid json`))
+	_, err := ParseDucoNodeStatus([]byte(`{invalid json`), time.Now())
 	if err == nil {
 		t.Error("ParseDucoNodeStatus should return error for invalid JSON")
 	}
@@ -205,9 +206,13 @@ func TestDucoReader_ReadBoxStatus_Success(t *testing.T) {
 	defer server.Close()
 
 	reader := NewDucoReader(server.URL, testLogger())
+	before := time.Now()
 	result, err := reader.ReadBoxStatus(t.Context())
 	if err != nil {
 		t.Fatalf("ReadBoxStatus() error: %v", err)
+	}
+	if result.ReadingTime.Before(before) || result.ReadingTime.After(time.Now()) {
+		t.Errorf("ReadingTime = %v, want the time of the reading", result.ReadingTime)
 	}
 	if result.General.RFHomeID != "home1" {
 		t.Errorf("RFHomeID = %q, want home1", result.General.RFHomeID)

@@ -118,7 +118,7 @@ QuestDB:
   Enabled: true
   Host: questdb              # hostname or IP
   Port: 9009                 # ILP (InfluxDB line protocol) TCP port
-  HTTPPort: 9000             # HTTP API, only used for solar
+  HTTPPort: 9000             # HTTP API, sets the table keys
   User: admin
   Password: quest
   MaxBufferBytes: 4194304    # hold up to 4 MiB of rows in memory while QuestDB
@@ -558,7 +558,7 @@ Grid:
     Measurement: thermal_meter
 ```
 
-Water and thermal readings are deduplicated on the meter-supplied capture time, exactly like gas.
+Water and thermal readings are stored once per meter-supplied capture time, exactly like gas.
 See [data-model.md](./data-model.md#water_meter-configurable-name) for the table layouts and
 [meter-types.md](./meter-types.md#m-bus-subdevices-gas-water-thermal) for the protocol details.
 
@@ -627,7 +627,7 @@ includes that energy. Use the daily table for energy. The ECU has no history per
 | `QuestDB.Enabled`        | bool   | `false`   | Must be set explicitly                                 |
 | `QuestDB.Host`           | string |           | Hostname or IP                                         |
 | `QuestDB.Port`           | int    | 9009      | ILP TCP port                                           |
-| `QuestDB.HTTPPort`       | int    | 9000      | HTTP API port, only used for solar                     |
+| `QuestDB.HTTPPort`       | int    | 9000      | HTTP API port, sets the table keys                     |
 | `QuestDB.User`           | string |           |                                                        |
 | `QuestDB.Password`       | string |           |                                                        |
 | `QuestDB.MaxBufferBytes` | int    | `4194304` | Write buffer held during an outage; `0` disables it    |

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -13,6 +14,24 @@ import (
 )
 
 const sqlRequestTimeout = 10 * time.Second
+
+// replaceRowsByKey makes a new row replace the one with the same timestamp and
+// symbol. It creates the table if needed; ILP adds the other columns. Writing
+// works without the HTTP API too, but then a repeated reading adds a row.
+func (c *DBClient) replaceRowsByKey(ctx context.Context, table, symbol string) {
+	api := newSQLAPI(c.cfg)
+	for _, statement := range []string{
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS "%s" (timestamp TIMESTAMP, %s SYMBOL)
+			TIMESTAMP(timestamp) PARTITION BY DAY WAL`, table, symbol),
+		fmt.Sprintf(`ALTER TABLE "%s" DEDUP ENABLE UPSERT KEYS(timestamp, %s)`, table, symbol),
+	} {
+		if _, err := api.query(ctx, statement); err != nil {
+			c.logger.WarnContext(ctx, "questdb: cannot prevent duplicate rows",
+				slog.String("table", table), slog.Any("error", err))
+			return
+		}
+	}
+}
 
 // sqlAPI runs SQL over the HTTP API of QuestDB. ILP can only append rows.
 type sqlAPI struct {
@@ -29,21 +48,6 @@ func newSQLAPI(cfg Config) *sqlAPI {
 		password: cfg.Password,
 		client:   &http.Client{Timeout: sqlRequestTimeout},
 	}
-}
-
-// replaceRowsByKey makes a new row replace the one with the same timestamp and
-// symbol. It creates the table if needed; ILP adds the other columns.
-func (a *sqlAPI) replaceRowsByKey(ctx context.Context, table, symbol string) error {
-	for _, statement := range []string{
-		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS "%s" (timestamp TIMESTAMP, %s SYMBOL)
-			TIMESTAMP(timestamp) PARTITION BY DAY WAL`, table, symbol),
-		fmt.Sprintf(`ALTER TABLE "%s" DEDUP ENABLE UPSERT KEYS(timestamp, %s)`, table, symbol),
-	} {
-		if _, err := a.query(ctx, statement); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // query runs one SQL statement and returns its rows.
