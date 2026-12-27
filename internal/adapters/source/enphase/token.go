@@ -25,6 +25,12 @@ type gatewayToken struct {
 	ExpiresAt time.Time `json:"expiresAt,omitzero"`
 }
 
+// equal compares instants: == on a time.Time also compares its location, which
+// differs between a time read from the file and the same time made in memory.
+func (t gatewayToken) equal(other gatewayToken) bool {
+	return t.Raw == other.Raw && t.IssuedAt.Equal(other.IssuedAt) && t.ExpiresAt.Equal(other.ExpiresAt)
+}
+
 // parseGatewayToken reads the claims without verifying the signature: only the
 // gateway can judge the token. obtained stands in for a missing issue time.
 // The parser error is left out because it can quote parts of the token.

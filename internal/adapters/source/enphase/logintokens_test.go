@@ -372,7 +372,7 @@ func TestLoginTokens_UntrustedClockStillHandsOutTheStoredToken(t *testing.T) {
 		tokens.Accepted(t.Context())
 		tokens.Rejected(t.Context(), held.Token.Raw)
 
-		if stored := storedState(t, path); stored != held {
+		if stored := storedState(t, path); !stored.equal(held) {
 			t.Errorf("stored state on a wrong clock = %+v, want %+v untouched", stored, held)
 		}
 		if got := logged.count("system clock"); got != 2 {

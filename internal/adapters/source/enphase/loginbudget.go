@@ -41,6 +41,12 @@ type loginBudget struct {
 	NextLoginAfter time.Time `json:"nextLoginAfter,omitzero"`
 }
 
+func (b loginBudget) equal(other loginBudget) bool {
+	return b.Attempts == other.Attempts &&
+		b.LastAttempt.Equal(other.LastAttempt) &&
+		b.NextLoginAfter.Equal(other.NextLoginAfter)
+}
+
 func (b loginBudget) allows(now time.Time) bool {
 	return !now.Before(b.NextLoginAfter)
 }

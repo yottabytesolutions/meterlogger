@@ -78,7 +78,7 @@ func (s *LoginTokens) Token(ctx context.Context) (string, error) {
 func (s *LoginTokens) Rejected(ctx context.Context, token string) {
 	s.record(ctx, time.Now(), func(state tokenState) tokenState {
 		marked := state.rejected(token)
-		if marked != state {
+		if !marked.equal(state) {
 			s.logger.WarnContext(ctx, "the gateway rejected the enphase token; a new one is requested")
 		}
 		return marked

@@ -27,7 +27,7 @@ func TestStateFile_RoundTrip(t *testing.T) {
 	path := filepath.Join(dir, "enphase.json")
 	file := stateFile{path: path}
 
-	if empty, err := file.Load(); !errors.Is(err, errNoTokenFile) || empty != (tokenState{}) {
+	if empty, err := file.Load(); !errors.Is(err, errNoTokenFile) || !empty.equal(tokenState{}) {
 		t.Fatalf("Load() without a file = %+v, %v, want no state and errNoTokenFile", empty, err)
 	}
 	for _, state := range []tokenState{{Serial: "first"}, testState(t)} {
@@ -37,7 +37,7 @@ func TestStateFile_RoundTrip(t *testing.T) {
 	}
 
 	got, err := file.Load()
-	if err != nil || got != testState(t) {
+	if err != nil || !got.equal(testState(t)) {
 		t.Errorf("Load() = %+v, %v, want %+v", got, err, testState(t))
 	}
 	info, err := os.Stat(path)
@@ -90,10 +90,10 @@ func TestStateFile_SaveInMissingDirectory(t *testing.T) {
 
 func TestTokenState_ForSerial(t *testing.T) {
 	state := testState(t)
-	if got := state.forSerial(testSerial); got != state {
+	if got := state.forSerial(testSerial); !got.equal(state) {
 		t.Errorf("forSerial(same) = %+v, want it unchanged", got)
 	}
-	if got := state.forSerial("other"); got != (tokenState{Serial: "other"}) {
+	if got := state.forSerial("other"); !got.equal(tokenState{Serial: "other"}) {
 		t.Errorf("forSerial(other) = %+v, want an empty state for the other gateway", got)
 	}
 }
@@ -106,7 +106,7 @@ func TestTokenState_Sane(t *testing.T) {
 	got := wrong.sane(now)
 
 	want := tokenState{Obtained: now, Login: loginBudget{NextLoginAfter: now.Add(maxLoginWait)}}
-	if got != want {
+	if !got.equal(want) {
 		t.Errorf("sane() = %+v, want %+v", got, want)
 	}
 	if usual := testState(t); usual.sane(usual.Obtained.Add(time.Hour)) != usual {
@@ -143,7 +143,7 @@ func TestTokenState_Proven(t *testing.T) {
 			got := tt.state.proven(login.Add(tt.after))
 			want := tt.state
 			want.Login.Attempts = tt.wantFailures
-			if got != want {
+			if !got.equal(want) {
 				t.Errorf("proven() = %+v, want %+v", got, want)
 			}
 		})
@@ -334,7 +334,7 @@ func TestStateFile_EmptyFileIsAnEmptyState(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if state, err := (stateFile{path: path}).Load(); err != nil || state != (tokenState{}) {
+	if state, err := (stateFile{path: path}).Load(); err != nil || !state.equal(tokenState{}) {
 		t.Errorf("Load() = %+v, %v, want an empty state", state, err)
 	}
 }

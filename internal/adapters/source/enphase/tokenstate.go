@@ -22,6 +22,14 @@ type tokenState struct {
 	Login    loginBudget  `json:"login"`
 }
 
+func (s tokenState) equal(other tokenState) bool {
+	return s.Serial == other.Serial &&
+		s.Rejected == other.Rejected &&
+		s.Obtained.Equal(other.Obtained) &&
+		s.Token.equal(other.Token) &&
+		s.Login.equal(other.Login)
+}
+
 // forSerial drops a state that belongs to another gateway.
 func (s tokenState) forSerial(serial string) tokenState {
 	if s.Serial != serial {
@@ -132,7 +140,7 @@ func (s tokenStore) update(change stateChange) error {
 		return nil
 	}
 	state, err := change(saved, checkpoint)
-	if state == saved {
+	if state.equal(saved) {
 		return err
 	}
 	return errors.Join(err, checkpoint(state))

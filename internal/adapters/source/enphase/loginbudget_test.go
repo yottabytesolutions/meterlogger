@@ -45,10 +45,10 @@ func TestLoginBudget(t *testing.T) {
 	if got := budget.notBefore(later); !got.NextLoginAfter.Equal(later) || got.Attempts != budget.Attempts {
 		t.Errorf("notBefore(later) = %+v, want the later time and the same count", got)
 	}
-	if got := budget.notBefore(now); got != budget {
+	if got := budget.notBefore(now); !got.equal(budget) {
 		t.Errorf("notBefore(earlier) = %+v, want %+v unchanged", got, budget)
 	}
-	if got := budget.notBefore(time.Time{}); got != budget {
+	if got := budget.notBefore(time.Time{}); !got.equal(budget) {
 		t.Errorf("notBefore(zero) = %+v, want %+v unchanged", got, budget)
 	}
 }
@@ -109,7 +109,7 @@ func TestLoginBudget_Unsent(t *testing.T) {
 	before := loginBudget{Attempts: 3, LastAttempt: now.Add(-time.Hour), NextLoginAfter: now.Add(-time.Minute)}
 	want := before
 	want.NextLoginAfter = now.Add(unsentWait)
-	if got := before.unsent(now); got != want {
+	if got := before.unsent(now); !got.equal(want) {
 		t.Errorf("unsent() = %+v, want %+v", got, want)
 	}
 }
