@@ -446,7 +446,8 @@ Models without this web interface are not supported.
 - Only these two read-only pages are requested.
 - The interface language must be English. In another language the read fails with an error that says so.
 - Each inverter channel becomes one inverter row, with serial number `<inverter>-A`, `<inverter>-B`
-  and channel ID 1, 2. Frequency, temperature and report time are shared by the channels.
+  and channel ID 1, 2. A numeric suffix (`-1`, `-2`) is accepted too. An inverter ID without a
+  suffix is channel 1. Frequency, temperature and report time are shared by the channels.
 - Report times are converted using the time zone configured on the ECU.
 - `PanelCount` holds the number of inverters online in the last cycle.
 - The ECU does not report DC values, energy counters, peak power, reactive power or signal strength

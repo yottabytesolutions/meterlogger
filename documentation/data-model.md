@@ -256,11 +256,35 @@ only to save the write.
 | ClickHouse              | `ReplacingMergeTree`                             | copied once                                     |
 | TDEngine                | composite primary key                            | none exist                                      |
 
-- **QuestDB:** meterlogger sets the keys at startup over the HTTP API (`QuestDB.HTTPPort`). Without
-  access to that port it logs a warning and keeps writing, and a repeated reading adds a row.
+- **QuestDB:** meterlogger sets the keys once at startup, before the sources start, over the HTTP
+  API (`QuestDB.HTTPPort`). This needs QuestDB 7.3 or later and WAL tables. If the HTTP API does not
+  answer, meterlogger logs one warning and keeps writing without keys. If a table refuses the key,
+  for example because it is not a WAL table, it logs a warning for that table. In both cases a
+  repeated reading adds a row.
 - **ClickHouse** removes replaced rows in the background. Query with `FINAL` to never see them.
 - **TimescaleDB:** in a compressed hypertable, decompress the chunks that contain duplicates before
   the upgrade. A compressed hypertable without duplicates needs nothing.
+
+> **Breaking change:** the first start after the upgrade adds the key to existing tables.
+> PostgreSQL, TimescaleDB and MySQL remove rows with the same time and device. ClickHouse tables are
+> copied once, and lose those rows in the background. Of such rows, the one stored last is kept.
+> Older `grid` tables hold two hours at the same times for every end of summer time. One of the two
+> hours is removed.
+
+When upgrading a database that has tables from before the key:
+
+- Stop the running container first. ClickHouse copies each table and swaps the copy in. MySQL does
+  the same for a table that holds duplicate rows. Rows written between the copy and the swap are
+  lost. PostgreSQL and TimescaleDB remove duplicates in one transaction.
+- ClickHouse swaps with `EXCHANGE TABLES`, which needs a database with the Atomic engine (the
+  default). The copy keeps the columns, skip indexes, constraints and `PARTITION BY`. It does not
+  keep a table `TTL` or table `SETTINGS`, and its sorting key becomes the time and device column.
+  Apply a custom TTL or setting again afterwards.
+- The migration can run again after a failure. A helper table `<table>_keyed` (MySQL, ClickHouse)
+  or `<table>_unkeyed` (MySQL) can exist in between. The next run removes it.
+- The unique index of PostgreSQL, TimescaleDB and MySQL is named `<table>_key`.
+- Rows with a NULL device are not deduplicated in PostgreSQL, TimescaleDB and MySQL. meterlogger
+  never writes such rows.
 
 ---
 
@@ -374,6 +398,39 @@ Written by `qdb_solar_writer.go`.
 | `ProductionWatt`      | Double    | Current W                                  |
 | `ProductionVoltage`   | Long      | Contains PanelCount (naming is misleading) |
 | `timestamp`           | Timestamp | From data.ReadingTime                      |
+
+### Solar history tables (APsystems backfill)
+
+Written by `qdb_solar_history.go` over the HTTP API when `APsystems.Backfill` is on. The first
+backfill run creates them. All three are keyed on `timestamp` and `EnvoySerialNumber`, so storing a
+day again replaces its rows. See [configuration.md](./configuration.md#solar-apsystems) for the
+backfill itself.
+
+`<Measurement>_power` holds the system power every 5 minutes:
+
+| Column              | Type      | Notes           |
+|---------------------|-----------|-----------------|
+| `EnvoySerialNumber` | Symbol    | ECU ID          |
+| `ProductionWatt`    | Double    | System power, W |
+| `timestamp`         | Timestamp | Sample time     |
+
+`<Measurement>_energy_daily` holds one row per day:
+
+| Column                | Type      | Notes                                  |
+|-----------------------|-----------|----------------------------------------|
+| `EnvoySerialNumber`   | Symbol    | ECU ID                                 |
+| `ProductionWattHours` | Double    | Empty for a day without any data       |
+| `SampleCount`         | Long      | Number of power samples of that day    |
+| `timestamp`           | Timestamp | Start of the day in the ECU time zone  |
+
+`<Measurement>_backfill_failures` holds one row per failed attempt to copy a day:
+
+| Column              | Type      | Notes                 |
+|---------------------|-----------|-----------------------|
+| `EnvoySerialNumber` | Symbol    | ECU ID                |
+| `Day`               | Timestamp | The day that failed   |
+| `Reason`            | Varchar   | Why it was unusable   |
+| `timestamp`         | Timestamp | Time of the attempt   |
 
 ### solar_inverters (configurable base name + `_inverters`)
 
@@ -507,7 +564,6 @@ tables named after `Grid.Water.Measurement` (default `water_meter`) and `Grid.Th
 | `serial_no`   | text      | Meter serial number                                        |
 | `reading_m3`  | double    | Water table only: cumulative volume (m³)                   |
 | `reading_gj`  | double    | Thermal table only: cumulative energy (GJ)                 |
-
 
 ---
 

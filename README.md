@@ -83,6 +83,7 @@ QuestDB:
   Enabled: true
   Host: localhost
   Port: 9009
+  HTTPPort: 9000
   User: admin
   Password: quest
 
