@@ -75,7 +75,7 @@ jobs:
     # runner, where they could execute arbitrary Dockerfile code and poison
     # the persistent buildx builder cache.
     if: github.event_name == 'push'
-    runs-on: [ self-hosted ]
+    runs-on: [ self-hosted, Linux, linux-build ]
     # The named buildx builder is shared daemon state; concurrent docker jobs
     # (master push + tag push) race on it. Serialize them repo-wide.
     concurrency:

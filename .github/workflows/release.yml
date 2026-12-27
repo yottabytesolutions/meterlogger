@@ -56,7 +56,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   docker:
-    runs-on: [ self-hosted ]
+    runs-on: [ self-hosted, Linux, linux-build ]
     # The named buildx builder is shared daemon state; concurrent docker jobs
     # (master push + tag push) race on it. Serialize them repo-wide.
     concurrency:
