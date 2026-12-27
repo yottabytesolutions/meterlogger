@@ -268,7 +268,7 @@ func isValidChecksum(message string) bool {
 	return uint16(expectedChecksum) == computedChecksum
 }
 
-//nolint:gocognit,funlen // complexity is inherent to the P1 telegram parsing with many optional fields
+//nolint:funlen // length is inherent to the P1 telegram parsing with many optional fields
 func parseTelegram(message string) (domain.GridTelegram, error) {
 	values := make(map[string]string)
 	for line := range strings.SplitSeq(message, "\n") {
@@ -292,18 +292,13 @@ func parseTelegram(message string) (domain.GridTelegram, error) {
 	}
 
 	// Parse the timestamp
-	timestampStr, ok := values["0-0:1.0.0"]
-	if !ok || len(timestampStr) < 12 {
-		return domain.GridTelegram{}, errors.New("invalid timestamp format")
-	}
-	timestampStr = timestampStr[:12]
 	location, err := loadGridMeterLocation()
 	if err != nil {
 		return domain.GridTelegram{}, err
 	}
-	timestamp, err := time.ParseInLocation("060102150405", timestampStr, location)
+	timestamp, err := parseDSMRTimestamp(values["0-0:1.0.0"], location)
 	if err != nil {
-		return domain.GridTelegram{}, err
+		return domain.GridTelegram{}, fmt.Errorf("telegram timestamp: %w", err)
 	}
 
 	// Helper functions
@@ -454,7 +449,7 @@ func parseMonthlyPeak(raw string, location *time.Location) (int, time.Time) {
 	if !found {
 		return 0, time.Time{}
 	}
-	capturedAt, err := parseMBusTimestamp(timestampStr, location)
+	capturedAt, err := parseDSMRTimestamp(timestampStr, location)
 	if err != nil {
 		return 0, time.Time{}
 	}

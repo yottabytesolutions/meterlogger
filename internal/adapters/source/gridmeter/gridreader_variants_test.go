@@ -282,3 +282,19 @@ func TestParseMonthlyPeak(t *testing.T) {
 		})
 	}
 }
+
+func TestParseTelegram_RepeatedHourWhenClocksGoBack(t *testing.T) {
+	want := map[string]time.Time{
+		"261025023000S": time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC),
+		"261025023000W": time.Date(2026, 10, 25, 1, 30, 0, 0, time.UTC),
+	}
+	for timestamp, wantTime := range want {
+		telegram, err := parseTelegram(strings.Replace(fluviusTelegram, "200512135409S", timestamp, 1))
+		if err != nil {
+			t.Fatalf("parseTelegram(%s): %v", timestamp, err)
+		}
+		if !telegram.Time.Equal(wantTime) {
+			t.Errorf("time of %s = %v, want %v", timestamp, telegram.Time.UTC(), wantTime)
+		}
+	}
+}

@@ -21,6 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The time and device of a reading are now the key of every database table. At the first start,
   existing tables get this key: PostgreSQL, TimescaleDB and MySQL lose duplicate rows, and
   ClickHouse tables are copied once. This can take minutes for tables with many millions of rows.
+  Older `grid` tables hold two hours at the same times for every end of summer time (see Fixed);
+  PostgreSQL, TimescaleDB, MySQL and ClickHouse keep one of them.
   See "One row per reading" in `documentation/data-model.md`.
 - `probe --source solar` prints the gateway serial as `Gateway.Serial` instead of
   `EnvoySerial`, next to the manufacturer, model and available inverter metrics. Database
@@ -30,6 +32,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Solar polling no longer terminates the process when the gateway drops connections, sends
   incomplete responses or answers with a 5xx status, for example while it restarts.
 - Inverter rows of a failed store are retried on the next poll instead of being lost.
+- Grid readings in the hour that repeats when summer time ends get the right time. The summer or
+  winter flag of the telegram was ignored, which stored both hours at the same times.
 - Storing a reading again replaces its row in every database, so restarts and retries no longer
   cause duplicate rows.
 - Ventilation rows that waited for QuestDB to come back get the time of the reading instead of the
