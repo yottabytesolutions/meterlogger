@@ -1,12 +1,14 @@
 package enphase
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -37,15 +39,10 @@ func (s tokenState) sane(now time.Time) tokenState {
 	return s
 }
 
-// merged takes over what another process stored in the meantime: a newer
-// token, or a login that is put off for longer.
-func (s tokenState) merged(stored tokenState) tokenState {
-	if stored.Token != "" && stored.Obtained.After(s.Obtained) {
-		return stored
-	}
-	if stored.Login.NextLoginAfter.After(s.Login.NextLoginAfter) {
-		s.Login = stored.Login
-	}
+// proven clears the login count when the last login has shown to be good.
+func (s tokenState) proven(now time.Time, token gatewayToken) tokenState {
+	fromLastLogin := s.Token != "" && !s.Rejected && s.Obtained.Equal(s.Login.LastAttempt)
+	s.Login = s.Login.proven(now, fromLastLogin, token.refreshDue(now))
 	return s
 }
 
@@ -56,13 +53,113 @@ func (s tokenState) gatewayToken() (gatewayToken, error) {
 	return parseGatewayToken(s.Token, s.Obtained)
 }
 
-type stateStore interface {
+// errTokenFile marks every failure to lock, read or write the stored state.
+var errTokenFile = errors.New("token file unusable")
+
+const tokenFileAdvice = "set Enphase.TokenFile to a file in a directory that the user MeterLogger runs as " +
+	"can write (100:102 in the Docker image), or set Enphase.Token"
+
+func tokenFileError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w; %s", errTokenFile, err, tokenFileAdvice)
+}
+
+// stateChange decides on the next state, given the stored one. With
+// checkpoint it stores a state before it goes on, for a step that must be on
+// record even if the process dies during it.
+type stateChange func(stored tokenState, checkpoint func(tokenState) error) (tokenState, error)
+
+type stateStorage interface {
+	Lock(ctx context.Context) (unlock func() error, err error)
 	Load() (tokenState, error)
 	Save(state tokenState) error
 }
 
+// tokenStore makes the stored state the single source of truth: every change
+// reads it under an exclusive lock and writes back what changed. Processes
+// that share the file, such as a probe next to the service, therefore see
+// each other's token and waits, and never log in at the same moment.
+type tokenStore struct {
+	storage stateStorage
+}
+
+// Update stores what change returns, also when change returns an error. The
+// error of change is returned as it is; every other error wraps errTokenFile.
+func (s tokenStore) Update(ctx context.Context, change stateChange) error {
+	unlock, err := s.storage.Lock(ctx)
+	if err != nil {
+		return tokenFileError(err)
+	}
+	return errors.Join(s.update(change), tokenFileError(unlock()))
+}
+
+func (s tokenStore) update(change stateChange) error {
+	saved, err := s.storage.Load()
+	if err != nil {
+		return tokenFileError(err)
+	}
+	checkpoint := func(state tokenState) error {
+		if saveErr := s.storage.Save(state); saveErr != nil {
+			return tokenFileError(saveErr)
+		}
+		saved = state
+		return nil
+	}
+	state, err := change(saved, checkpoint)
+	if state == saved {
+		return err
+	}
+	return errors.Join(err, checkpoint(state))
+}
+
+// Check writes the state back unchanged, so that a file that cannot be
+// locked, read or replaced shows at startup.
+func (s tokenStore) Check(ctx context.Context) error {
+	unlock, err := s.storage.Lock(ctx)
+	if err != nil {
+		return tokenFileError(err)
+	}
+	return errors.Join(s.rewrite(), tokenFileError(unlock()))
+}
+
+func (s tokenStore) rewrite() error {
+	state, err := s.storage.Load()
+	if err != nil {
+		return tokenFileError(err)
+	}
+	return tokenFileError(s.storage.Save(state))
+}
+
+const lockPollInterval = 50 * time.Millisecond
+
 type stateFile struct {
 	path string
+}
+
+// Lock takes an exclusive flock on a file next to the state file: the state
+// file itself is replaced on every save and cannot carry a lock. The lock is
+// polled, since a blocking flock cannot be cancelled.
+func (f stateFile) Lock(ctx context.Context) (func() error, error) {
+	lock, err := os.OpenFile(f.path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open lock of token file %s: %w", f.path, err)
+	}
+	for {
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return lock.Close, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, fmt.Errorf("lock token file %s: %w", f.path, errors.Join(err, lock.Close()))
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("lock token file %s: %w", f.path, errors.Join(ctx.Err(), lock.Close()))
+		case <-time.After(lockPollInterval):
+		}
+	}
 }
 
 func (f stateFile) Load() (tokenState, error) {

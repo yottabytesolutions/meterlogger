@@ -35,7 +35,7 @@ func TestNewConfiguredToken(t *testing.T) {
 					raw = signedToken(t, time.Time{}, time.Now().Add(tt.expiresIn))
 				}
 
-				_, err := NewConfiguredToken(raw, logger)
+				_, err := NewConfiguredToken(t.Context(), raw, logger)
 
 				if (err != nil) != tt.wantError {
 					t.Fatalf("NewConfiguredToken() error = %v, want an error: %t", err, tt.wantError)
@@ -54,7 +54,7 @@ func TestNewConfiguredToken(t *testing.T) {
 }
 
 func TestNewConfiguredToken_Unreadable(t *testing.T) {
-	_, err := NewConfiguredToken("s3cret-value", testLogger())
+	_, err := NewConfiguredToken(t.Context(), "s3cret-value", testLogger())
 	assertPermanent(t, err, tokenConfigKey)
 	assertNoSecret(t, "error", err.Error(), "s3cret-value")
 }
@@ -69,7 +69,7 @@ func assertPermanent(t *testing.T, err error, wantMessage string) {
 func TestConfiguredToken_ExpiresWhileRunning(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		raw := signedToken(t, time.Now(), time.Now().Add(48*time.Hour))
-		token, err := NewConfiguredToken(raw, testLogger())
+		token, err := NewConfiguredToken(t.Context(), raw, testLogger())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -92,7 +92,7 @@ func TestConfiguredToken_ExpiresWhileRunning(t *testing.T) {
 func TestConfiguredToken_RejectedByTheGateway(t *testing.T) {
 	raw := yearToken(t)
 	logger, logged := capturedLogger()
-	token, err := NewConfiguredToken(raw, logger)
+	token, err := NewConfiguredToken(t.Context(), raw, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,4 +115,45 @@ func TestConfiguredToken_RejectedByTheGateway(t *testing.T) {
 	if _, err = reader.ReadSolarData(t.Context()); err != nil {
 		t.Errorf("read after the gateway accepts the token again: %v", err)
 	}
+}
+
+// Nothing replaces a configured token, so its end must not pass unnoticed in
+// a process that started long before.
+func TestConfiguredToken_WarnsOnceADayInItsLastThirtyDays(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const day = 24 * time.Hour
+		expires := time.Now().Add(40 * day)
+		raw := signedToken(t, time.Now(), expires)
+		logger, logged := capturedLogger()
+		token, err := NewConfiguredToken(t.Context(), raw, logger)
+		if err != nil {
+			t.Fatal(err)
+		}
+		warnings := func() int { return logged.count("level=WARN msg=\"" + tokenConfigKey + " expires soon") }
+		pollFor := func(period time.Duration) {
+			for range period / time.Hour {
+				if _, tokenErr := token.Token(t.Context()); tokenErr != nil {
+					t.Fatalf("Token() error: %v", tokenErr)
+				}
+				time.Sleep(time.Hour)
+			}
+		}
+
+		pollFor(10 * day)
+		if got := warnings(); got != 0 {
+			t.Fatalf("warned %d times with more than 30 days left, want 0", got)
+		}
+		pollFor(day)
+		if got := warnings(); got != 1 {
+			t.Fatalf("warned %d times on the first day of the last 30, want 1", got)
+		}
+		pollFor(29 * day)
+		if got := warnings(); got != 30 {
+			t.Errorf("warned %d times in the last 30 days, want 30", got)
+		}
+		if !strings.Contains(logged.String(), "validUntil="+expires.UTC().Format(time.RFC3339)) {
+			t.Errorf("the warning does not say when the token expires: %s", logged)
+		}
+		assertNoSecret(t, "log", logged.String(), raw)
+	})
 }

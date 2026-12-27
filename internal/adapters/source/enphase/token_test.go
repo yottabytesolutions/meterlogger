@@ -32,11 +32,11 @@ func TestParseGatewayToken_ObtainedStandsInForTheIssueTime(t *testing.T) {
 	if err != nil || !token.issuedAt.Equal(obtained) {
 		t.Fatalf("token = %+v, %v, want it issued at %s", token.issuedAt, err, obtained)
 	}
-	if token.refreshDue(obtained) || token.refreshDue(obtained.Add(27*time.Minute-time.Second)) {
-		t.Error("refresh is due before the last tenth of 30 minutes")
+	if token.refreshDue(obtained) || token.refreshDue(obtained.Add(22*time.Minute+29*time.Second)) {
+		t.Error("refresh is due before the last quarter of 30 minutes")
 	}
-	if !token.refreshDue(obtained.Add(27 * time.Minute)) {
-		t.Error("refresh is not due in the last tenth of 30 minutes")
+	if !token.refreshDue(obtained.Add(22*time.Minute + 30*time.Second)) {
+		t.Error("refresh is not due in the last quarter of 30 minutes")
 	}
 }
 
@@ -54,6 +54,7 @@ func TestParseGatewayToken_ErrorDoesNotQuoteTheToken(t *testing.T) {
 }
 
 func TestGatewayToken_Lifetime(t *testing.T) {
+	const day = 24 * time.Hour
 	issued := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name        string
@@ -65,13 +66,38 @@ func TestGatewayToken_Lifetime(t *testing.T) {
 		{"no token", gatewayToken{}, 0, false, false},
 		{"fresh", gatewayToken{raw: "t", issuedAt: issued, expiresAt: issued.Add(10 * time.Hour)}, 0, true, false},
 		{
-			"just before the last tenth",
+			"just before the last quarter",
 			gatewayToken{raw: "t", issuedAt: issued, expiresAt: issued.Add(10 * time.Hour)},
-			9*time.Hour - time.Second, true, false,
+			7*time.Hour + 30*time.Minute - time.Second, true, false,
 		},
 		{
-			"in the last tenth",
+			"in the last quarter",
 			gatewayToken{raw: "t", issuedAt: issued, expiresAt: issued.Add(10 * time.Hour)},
+			7*time.Hour + 30*time.Minute, true, true,
+		},
+		{
+			"owner token, just over 30 days left",
+			gatewayToken{raw: "t", issuedAt: issued, expiresAt: issued.Add(180 * day)},
+			150*day - time.Second, true, false,
+		},
+		{
+			"owner token, 30 days left",
+			gatewayToken{raw: "t", issuedAt: issued, expiresAt: issued.Add(180 * day)},
+			150 * day, true, true,
+		},
+		{
+			"year token, 30 days left",
+			gatewayToken{raw: "t", issuedAt: issued, expiresAt: issued.Add(365 * day)},
+			335 * day, true, true,
+		},
+		{
+			"120 day token, just over a quarter left",
+			gatewayToken{raw: "t", issuedAt: issued, expiresAt: issued.Add(120 * day)},
+			90*day - time.Second, true, false,
+		},
+		{
+			"installer token, 3 hours left",
+			gatewayToken{raw: "t", issuedAt: issued, expiresAt: issued.Add(12 * time.Hour)},
 			9 * time.Hour, true, true,
 		},
 		{

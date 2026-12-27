@@ -63,8 +63,13 @@ type loginError struct {
 	retryAfter time.Time
 }
 
+// blocked is how Enphase answers an address or account that logged in too often.
+func (e *loginError) blocked() bool {
+	return e.status == http.StatusNotAcceptable || e.status == http.StatusTooManyRequests
+}
+
 func (e *loginError) Error() string {
-	if e.status == http.StatusNotAcceptable || e.status == http.StatusTooManyRequests {
+	if e.blocked() {
 		return fmt.Sprintf("Enphase blocks logins from this address or account (HTTP %d on %s)", e.status, e.step)
 	}
 	return fmt.Sprintf("enphase %s failed with HTTP %d", e.step, e.status)
@@ -112,9 +117,8 @@ func newCloudHTTPClient() *http.Client {
 	}
 }
 
-// neverConnected reports whether a login failed before a connection to
-// Enphase existed: the name did not resolve, or the dial failed. Such an
-// attempt cannot have counted at Enphase.
+// neverConnected reports whether a request failed before a connection
+// existed: the name did not resolve, or the dial failed.
 func neverConnected(err error) bool {
 	if _, ok := errors.AsType[*net.DNSError](err); ok {
 		return true
@@ -123,8 +127,18 @@ func neverConnected(err error) bool {
 	return ok && operation.Op == dialOperation
 }
 
+// unsentLoginError is a login whose first request found no connection.
+// Enphase has not seen it. A later request that fails the same way is no
+// such case: the login itself has happened by then.
+type unsentLoginError struct{ error }
+
+func (e *unsentLoginError) Unwrap() error { return e.error }
+
 func (c cloudLogin) token(ctx context.Context) (string, error) {
 	sessionID, err := c.sessionID(ctx)
+	if neverConnected(err) {
+		return "", &unsentLoginError{err}
+	}
 	if err != nil {
 		return "", err
 	}

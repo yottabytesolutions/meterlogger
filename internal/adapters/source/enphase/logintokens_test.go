@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,9 +19,11 @@ import (
 )
 
 const (
-	logLoginFailed   = "enphase login failed"
+	logLoginFailed   = "msg=\"enphase login failed\""
+	logFileUnusable  = "level=ERROR msg=\"enphase token file unusable"
 	messageBlocked   = "Enphase blocks logins from this address or account"
 	messageNotBefore = "next enphase login not before"
+	messageServerErr = "enphase login failed with HTTP 500"
 )
 
 // owningCloud issues a year token on every login, as Enphase does for an owner.
@@ -29,24 +32,24 @@ func owningCloud(t *testing.T) *fakeCloud {
 	return &fakeCloud{issue: func() string { return yearToken(t) }}
 }
 
+// failingCloud answers every login with a server error, which is no block.
+func failingCloud() *fakeCloud {
+	return &fakeCloud{loginStatus: http.StatusInternalServerError}
+}
+
 func tokenFilePath(t *testing.T) string {
 	t.Helper()
 	return filepath.Join(t.TempDir(), "enphase.json")
 }
 
-// openTestTokens keeps the state in memory when no file is given.
 func openTestTokens(t *testing.T, cloud *fakeCloud, tokenFile string) *LoginTokens {
 	t.Helper()
-	return openTestTokensLogged(t, cloud, tokenFile, testLogger())
+	return openStoredTokens(t, cloud, stateFile{path: tokenFile}, testLogger())
 }
 
-func openTestTokensLogged(t *testing.T, cloud *fakeCloud, tokenFile string, logger *slog.Logger) *LoginTokens {
+func openStoredTokens(t *testing.T, cloud *fakeCloud, storage stateStorage, logger *slog.Logger) *LoginTokens {
 	t.Helper()
-	var store stateStore = &memoryState{}
-	if tokenFile != "" {
-		store = stateFile{path: tokenFile}
-	}
-	tokens, err := openLoginTokens(cloud.login(logger), store, logger)
+	tokens, err := openLoginTokens(t.Context(), cloud.login(logger), storage, logger)
 	if err != nil {
 		t.Fatalf("openLoginTokens() error: %v", err)
 	}
@@ -60,6 +63,13 @@ func storedState(t *testing.T, path string) tokenState {
 		t.Fatalf("load %s: %v", path, err)
 	}
 	return stored
+}
+
+func storeState(t *testing.T, path string, state tokenState) {
+	t.Helper()
+	if err := (stateFile{path: path}).Save(state); err != nil {
+		t.Fatalf("save %s: %v", path, err)
+	}
 }
 
 func mustToken(t *testing.T, tokens *LoginTokens) string {
@@ -88,6 +98,7 @@ func assertLogins(t *testing.T, cloud *fakeCloud, want int) {
 
 func TestLoginTokens_RestartReusesTheStoredToken(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		atPresent()
 		cloud, file := owningCloud(t), tokenFilePath(t)
 		first := mustToken(t, openTestTokens(t, cloud, file))
 		assertLogins(t, cloud, 1)
@@ -102,17 +113,38 @@ func TestLoginTokens_RestartReusesTheStoredToken(t *testing.T) {
 	})
 }
 
+func TestLoginTokens_UsableTokenCostsNoWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		atPresent()
+		store := &memoryState{}
+		tokens := openStoredTokens(t, owningCloud(t), store, testLogger())
+		token := mustToken(t, tokens)
+		tokens.Accepted(t.Context())
+		saves := store.saveCount()
+
+		for range 100 {
+			time.Sleep(time.Minute)
+			mustToken(t, tokens)
+			tokens.Accepted(t.Context())
+			tokens.Rejected(t.Context(), "another-token")
+		}
+
+		if got := store.saveCount(); got != saves || store.stored().Token != token {
+			t.Errorf("saves in 100 polls with a good token = %d, want 0", got-saves)
+		}
+	})
+}
+
 func TestLoginTokens_FileOfAnotherGatewayIsReplaced(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		atPresent()
 		cloud, path := owningCloud(t), tokenFilePath(t)
-		other := tokenState{
-			Serial: "999999999999",
-			Token:  yearToken(t),
-			Login:  loginBudget{Failures: 9, NextLoginAfter: time.Now().Add(time.Hour)},
-		}
-		if err := (stateFile{path: path}).Save(other); err != nil {
-			t.Fatal(err)
-		}
+		storeState(t, path, tokenState{
+			Serial:   "999999999999",
+			Token:    yearToken(t),
+			Obtained: time.Now(),
+			Login:    loginBudget{Failures: 9, NextLoginAfter: time.Now().Add(time.Hour)},
+		})
 
 		token := mustToken(t, openTestTokens(t, cloud, path))
 
@@ -121,183 +153,6 @@ func TestLoginTokens_FileOfAnotherGatewayIsReplaced(t *testing.T) {
 		if stored.Serial != testSerial || stored.Token != token || stored.Login.Failures != 1 {
 			t.Errorf("stored state = %+v, want the new token for %s", stored, testSerial)
 		}
-	})
-}
-
-func TestLoginTokens_RefreshesInTheLastTenthOfTheLifetime(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		cloud := &fakeCloud{issue: func() string { return signedToken(t, time.Now(), time.Now().Add(10*time.Hour)) }}
-		tokens := openTestTokens(t, cloud, tokenFilePath(t))
-		first := mustToken(t, tokens)
-		tokens.Accepted(t.Context())
-
-		time.Sleep(9*time.Hour - time.Second)
-		if got := mustToken(t, tokens); got != first {
-			t.Error("token replaced before the last tenth of its lifetime")
-		}
-		assertLogins(t, cloud, 1)
-
-		time.Sleep(time.Second)
-		if got := mustToken(t, tokens); got == first {
-			t.Error("token not replaced in the last tenth of its lifetime")
-		}
-		assertLogins(t, cloud, 2)
-	})
-}
-
-func TestLoginTokens_FailedRefreshKeepsTheValidToken(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		cloud := &fakeCloud{issue: func() string { return signedToken(t, time.Now(), time.Now().Add(10*time.Hour)) }}
-		logger, logged := capturedLogger()
-		tokens := openTestTokensLogged(t, cloud, tokenFilePath(t), logger)
-		first := mustToken(t, tokens)
-		tokens.Accepted(t.Context())
-		cloud.set(func(c *fakeCloud) { c.loginStatus = http.StatusNotAcceptable })
-
-		time.Sleep(9 * time.Hour)
-		for range 30 {
-			if got := mustToken(t, tokens); got != first {
-				t.Fatal("a failed refresh took the valid token away")
-			}
-			tokens.Accepted(t.Context())
-			time.Sleep(time.Minute)
-		}
-
-		// Refresh logins at 0, 2, 6 and 14 minutes into the refresh window: the
-		// first login is under a day old, so it still counts.
-		assertLogins(t, cloud, 1+4)
-		if got := logged.count(logLoginFailed); got != 4 {
-			t.Errorf("logged %d failed logins, want one line per attempt (4)", got)
-		}
-
-		time.Sleep(time.Hour)
-		assertUnavailable(t, tokens, messageBlocked)
-	})
-}
-
-func TestLoginTokens_RejectionOfAnOlderTokenIsIgnored(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		cloud := owningCloud(t)
-		tokens := openTestTokens(t, cloud, "")
-		current := mustToken(t, tokens)
-
-		tokens.Rejected(t.Context(), "older-token")
-
-		if got := mustToken(t, tokens); got != current {
-			t.Error("the rejection of an older token dropped the current one")
-		}
-		assertLogins(t, cloud, 1)
-	})
-}
-
-func TestLoginTokens_DeferredLoginSurvivesARestart(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		cloud, file := blockedCloud(), tokenFilePath(t)
-		assertUnavailable(t, openTestTokens(t, cloud, file), messageBlocked)
-		assertUnavailable(t, openTestTokens(t, cloud, file), messageNotBefore)
-		assertLogins(t, cloud, 1)
-
-		time.Sleep(time.Minute)
-		assertUnavailable(t, openTestTokens(t, cloud, file), messageBlocked)
-		assertUnavailable(t, openTestTokens(t, cloud, file), messageNotBefore)
-		time.Sleep(2*time.Minute - time.Second)
-		assertUnavailable(t, openTestTokens(t, cloud, file), messageNotBefore)
-		assertLogins(t, cloud, 2)
-	})
-}
-
-func TestLoginTokens_BlockedLoginSaysWhenTheNextAttemptIs(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		tokens := openTestTokens(t, blockedCloud(), "")
-		next := time.Now().Add(time.Minute).UTC().Format(time.RFC3339)
-
-		assertUnavailable(t, tokens, messageBlocked+" (HTTP 406 on login); "+messageNotBefore+" "+next)
-		assertUnavailable(t, tokens, messageBlocked+" (HTTP 406 on login); "+messageNotBefore+" "+next)
-	})
-}
-
-func TestLoginTokens_HonoursRetryAfter(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		cloud := &fakeCloud{loginStatus: http.StatusTooManyRequests, retryAfter: "3600"}
-		tokens := openTestTokens(t, cloud, "")
-		assertUnavailable(t, tokens, messageBlocked)
-
-		time.Sleep(time.Hour - time.Second)
-		assertUnavailable(t, tokens, messageNotBefore)
-		assertLogins(t, cloud, 1)
-
-		time.Sleep(time.Second)
-		assertUnavailable(t, tokens, messageBlocked)
-		assertLogins(t, cloud, 2)
-	})
-}
-
-func TestLoginTokens_UnusableIssuedToken(t *testing.T) {
-	tests := map[string]func() string{
-		"not a token":     func() string { return "<html>maintenance</html>" },
-		"expired already": func() string { return signedToken(t, time.Time{}, time.Now().Add(-time.Hour)) },
-	}
-	for name, issue := range tests {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				cloud := &fakeCloud{issue: issue}
-				tokens := openTestTokens(t, cloud, "")
-				assertUnavailable(t, tokens, "enphase token request")
-				assertUnavailable(t, tokens, messageNotBefore)
-				assertLogins(t, cloud, 1)
-			})
-		})
-	}
-}
-
-func TestLoginTokens_ConcurrentCallersShareOneLogin(t *testing.T) {
-	cloud := owningCloud(t)
-	tokens := openTestTokens(t, cloud, tokenFilePath(t))
-
-	var callers sync.WaitGroup
-	for range 8 {
-		callers.Go(func() {
-			if _, err := tokens.Token(t.Context()); err != nil {
-				t.Errorf("Token() error: %v", err)
-			}
-			tokens.Accepted(t.Context())
-		})
-	}
-	callers.Wait()
-
-	assertLogins(t, cloud, 1)
-}
-
-func TestLoginTokens_NoSecretInLogsOrErrors(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		issued := yearToken(t)
-		cloud := &fakeCloud{issue: func() string { return issued }}
-		logger, logged := capturedLogger()
-		tokens := openTestTokensLogged(t, cloud, tokenFilePath(t), logger)
-		var failures []string
-		poll := func() {
-			token, tokenErr := tokens.Token(t.Context())
-			if tokenErr != nil {
-				failures = append(failures, tokenErr.Error())
-			}
-			tokens.Rejected(t.Context(), token)
-			time.Sleep(25 * time.Hour)
-		}
-
-		for _, status := range []int{http.StatusNotAcceptable, http.StatusUnauthorized, http.StatusBadGateway} {
-			cloud.set(func(c *fakeCloud) { c.loginStatus, c.retryAfter = status, "60" })
-			poll()
-		}
-		cloud.set(func(c *fakeCloud) { c.loginStatus, c.tokenStatus = http.StatusOK, http.StatusForbidden })
-		poll()
-		cloud.set(func(c *fakeCloud) { c.tokenStatus = http.StatusOK })
-		poll()
-
-		if len(failures) != 4 || cloud.loginCount() != 5 {
-			t.Fatalf("failures = %d, logins = %d, want 4 and 5", len(failures), cloud.loginCount())
-		}
-		assertNoSecret(t, "errors", strings.Join(failures, "\n"), issued)
-		assertNoSecret(t, "log", logged.String(), issued)
 	})
 }
 
@@ -314,33 +169,32 @@ func TestOpenLoginTokens_UnusableFile(t *testing.T) {
 	if err := os.Mkdir(readOnly, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	tests := []struct {
-		name       string
-		path       string
-		wantAdvice bool
-	}{
-		{"corrupt file", corrupt, false},
-		{"unreadable token", badToken, false},
-		{"path is a directory", readOnly, false},
-		{"missing directory", filepath.Join(dir, "missing", "enphase.json"), true},
+	unreadable := filepath.Join(dir, "unreadable.json")
+	if err := os.WriteFile(unreadable, []byte("{}"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	tests := map[string]string{
+		"corrupt file":        corrupt,
+		"unreadable token":    badToken,
+		"path is a directory": readOnly,
+		"missing directory":   filepath.Join(dir, "missing", "enphase.json"),
 	}
 	// Permissions do not hold root back.
 	if os.Geteuid() != 0 {
-		tests = append(tests, struct {
-			name       string
-			path       string
-			wantAdvice bool
-		}{"read-only directory", filepath.Join(readOnly, "enphase.json"), true})
+		tests["read-only directory"] = filepath.Join(readOnly, "enphase.json")
+		tests["file of another user"] = unreadable
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, path := range tests {
+		t.Run(name, func(t *testing.T) {
 			cloud := &fakeCloud{}
-			_, err := openLoginTokens(cloud.login(testLogger()), stateFile{path: tt.path}, testLogger())
-			if err == nil || !strings.Contains(err.Error(), tt.path) {
-				t.Fatalf("openLoginTokens() error = %v, want one that names %s", err, tt.path)
+			_, err := openLoginTokens(t.Context(), cloud.login(testLogger()), stateFile{path: path}, testLogger())
+			if !errors.Is(err, errTokenFile) || !strings.Contains(err.Error(), path) {
+				t.Fatalf("openLoginTokens() error = %v, want one that names %s", err, path)
 			}
-			if got := strings.Contains(err.Error(), tokenFileAdvice); got != tt.wantAdvice {
-				t.Errorf("error = %v, want the advice on the config keys: %t", err, tt.wantAdvice)
+			for _, advice := range []string{"Enphase.TokenFile", "Enphase.Token", "100:102"} {
+				if !strings.Contains(err.Error(), advice) {
+					t.Errorf("error = %v, want it to mention %s", err, advice)
+				}
 			}
 			assertNoSecret(t, "error", err.Error(), "s3cret")
 			assertLogins(t, cloud, 0)
@@ -348,13 +202,11 @@ func TestOpenLoginTokens_UnusableFile(t *testing.T) {
 	}
 }
 
-// A file that is mounted on its own cannot be replaced by a rename. A
-// directory in its place fails the same way, at the same step.
+// A file that is mounted on its own cannot be replaced by a rename.
 func TestOpenLoginTokens_ChecksThatTheFileCanBeReplaced(t *testing.T) {
-	path := tokenFilePath(t)
-	store := &renameFails{stateFile{path: path}}
+	store := &renameFails{stateFile{path: tokenFilePath(t)}}
 
-	_, err := openLoginTokens((&fakeCloud{}).login(testLogger()), store, testLogger())
+	_, err := openLoginTokens(t.Context(), (&fakeCloud{}).login(testLogger()), store, testLogger())
 
 	if !errors.Is(err, errRename) || !strings.Contains(err.Error(), tokenFileAdvice) {
 		t.Errorf("openLoginTokens() error = %v, want the failed save with the advice", err)
@@ -368,7 +220,8 @@ type renameFails struct{ stateFile }
 func (renameFails) Save(tokenState) error { return errRename }
 
 func TestOpenLoginTokens_WithoutTokenFile(t *testing.T) {
-	_, err := OpenLoginTokens(LoginConfig{User: testUser, Password: testPassword, Serial: testSerial}, testLogger())
+	cfg := LoginConfig{User: testUser, Password: testPassword, Serial: testSerial}
+	_, err := OpenLoginTokens(t.Context(), cfg, testLogger())
 	if err == nil || !strings.Contains(err.Error(), tokenFileAdvice) {
 		t.Errorf("OpenLoginTokens() error = %v, want the advice on the config keys", err)
 	}
@@ -378,32 +231,33 @@ func TestOpenLoginTokens_CreatesTheFile(t *testing.T) {
 	path := tokenFilePath(t)
 	cfg := LoginConfig{User: testUser, Password: testPassword, Serial: testSerial, TokenFile: path}
 
-	if _, err := OpenLoginTokens(cfg, testLogger()); err != nil {
+	if _, err := OpenLoginTokens(t.Context(), cfg, testLogger()); err != nil {
 		t.Fatalf("OpenLoginTokens() error: %v", err)
 	}
 
-	if stored := storedState(t, path); stored != (tokenState{Serial: testSerial}) {
-		t.Errorf("stored state = %+v, want an empty one for the gateway", stored)
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("token file after the start: %v, %v, want one with mode 0600", info, err)
 	}
 }
 
 // A state written while the clock was ten years ahead must not stop logins
 // for ten years.
-func TestOpenLoginTokens_RepairsAStateFromAWrongClock(t *testing.T) {
+func TestLoginTokens_RepairsAStateFromAWrongClock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		atPresent()
 		cloud, path := owningCloud(t), tokenFilePath(t)
 		tenYears := time.Now().AddDate(10, 0, 0)
-		wrong := tokenState{
+		storeState(t, path, tokenState{
 			Serial: testSerial,
 			Login:  loginBudget{Failures: -3, LastAttempt: tenYears, NextLoginAfter: tenYears},
-		}
-		if err := (stateFile{path: path}).Save(wrong); err != nil {
-			t.Fatal(err)
-		}
-
+		})
 		tokens := openTestTokens(t, cloud, path)
+		latest := time.Now().Add(maxLoginWait)
 
-		want := loginBudget{LastAttempt: time.Now(), NextLoginAfter: time.Now().Add(maxLoginWait)}
+		assertUnavailable(t, tokens, messageNotBefore+" "+latest.UTC().Format(time.RFC3339))
+
+		want := loginBudget{LastAttempt: time.Now(), NextLoginAfter: latest}
 		stored := storedState(t, path).Login
 		if stored.Failures != 0 || !stored.LastAttempt.Equal(want.LastAttempt) ||
 			!stored.NextLoginAfter.Equal(want.NextLoginAfter) {
@@ -417,8 +271,163 @@ func TestOpenLoginTokens_RepairsAStateFromAWrongClock(t *testing.T) {
 	})
 }
 
+// A host without a clock battery boots in 1970 and gets the time later. A
+// stored wait must survive that, however often the host reboots.
+func TestLoginTokens_UntrustedClockKeepsTheStoredWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		if clockTrusted(time.Now()) {
+			t.Fatal("the test needs a clock before the floor to start with")
+		}
+		present := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+		cloud, path := owningCloud(t), tokenFilePath(t)
+		waiting := tokenState{
+			Serial: testSerial,
+			Login:  loginBudget{Failures: 6, LastAttempt: present, NextLoginAfter: present.Add(time.Hour)},
+		}
+		storeState(t, path, waiting)
+
+		for range 24 {
+			assertUnavailable(t, openTestTokens(t, cloud, path), "system clock")
+			time.Sleep(time.Hour)
+		}
+		if stored := storedState(t, path); stored != waiting {
+			t.Errorf("stored state after a day on a wrong clock = %+v, want %+v untouched", stored, waiting)
+		}
+		assertLogins(t, cloud, 0)
+
+		time.Sleep(time.Until(present.Add(time.Hour - time.Second)))
+		assertUnavailable(t, openTestTokens(t, cloud, path), messageNotBefore)
+		assertLogins(t, cloud, 0)
+		time.Sleep(time.Second)
+		mustToken(t, openTestTokens(t, cloud, path))
+		assertLogins(t, cloud, 1)
+	})
+}
+
+func TestLoginTokens_UntrustedClockStillHandsOutTheStoredToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		present := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+		cloud, path := owningCloud(t), tokenFilePath(t)
+		logger, logged := capturedLogger()
+		held := tokenState{
+			Serial:   testSerial,
+			Token:    signedToken(t, present, present.AddDate(1, 0, 0)),
+			Obtained: present,
+			Rejected: true,
+			Login:    loginBudget{Failures: 1, LastAttempt: present, NextLoginAfter: present.Add(time.Minute)},
+		}
+		storeState(t, path, held)
+		tokens := openStoredTokens(t, cloud, stateFile{path: path}, logger)
+
+		if got := mustToken(t, tokens); got != held.Token {
+			t.Error("the stored token was not handed out")
+		}
+		tokens.Accepted(t.Context())
+		tokens.Rejected(t.Context(), held.Token)
+
+		if stored := storedState(t, path); stored != held {
+			t.Errorf("stored state on a wrong clock = %+v, want %+v untouched", stored, held)
+		}
+		if got := logged.count("system clock"); got != 2 {
+			t.Errorf("logged the wrong clock %d times, want 2: %s", got, logged)
+		}
+		assertLogins(t, cloud, 0)
+	})
+}
+
+func TestClockTrusted(t *testing.T) {
+	for at, want := range map[time.Time]bool{
+		time.Unix(0, 0): false,
+		time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC):                 false,
+		time.Date(2025, 12, 31, 23, 59, 59, 0, time.UTC):            false,
+		time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC):                 true,
+		time.Date(2040, 1, 1, 0, 0, 0, 0, time.FixedZone("", 3600)): true,
+	} {
+		if got := clockTrusted(at); got != want {
+			t.Errorf("clockTrusted(%s) = %t, want %t", at, got, want)
+		}
+	}
+}
+
+func TestLoginTokens_RefreshesInTheLastQuarterOfAShortLifetime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		atPresent()
+		cloud := &fakeCloud{issue: func() string { return signedToken(t, time.Now(), time.Now().Add(10*time.Hour)) }}
+		tokens := openTestTokens(t, cloud, tokenFilePath(t))
+		first := mustToken(t, tokens)
+		tokens.Accepted(t.Context())
+
+		time.Sleep(7*time.Hour + 30*time.Minute - time.Second)
+		if got := mustToken(t, tokens); got != first {
+			t.Error("token replaced before the last quarter of its lifetime")
+		}
+		assertLogins(t, cloud, 1)
+
+		time.Sleep(time.Second)
+		if got := mustToken(t, tokens); got == first {
+			t.Error("token not replaced in the last quarter of its lifetime")
+		}
+		assertLogins(t, cloud, 2)
+	})
+}
+
+func TestLoginTokens_FailedRefreshKeepsTheValidToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		atPresent()
+		cloud := &fakeCloud{issue: func() string { return signedToken(t, time.Now(), time.Now().Add(10*time.Hour)) }}
+		logger, logged := capturedLogger()
+		tokens := openStoredTokens(t, cloud, stateFile{path: tokenFilePath(t)}, logger)
+		first := mustToken(t, tokens)
+		tokens.Accepted(t.Context())
+		cloud.set(func(c *fakeCloud) { c.loginStatus = http.StatusInternalServerError })
+
+		time.Sleep(9 * time.Hour)
+		for range 30 {
+			if got := mustToken(t, tokens); got != first {
+				t.Fatal("a failed refresh took the valid token away")
+			}
+			tokens.Accepted(t.Context())
+			time.Sleep(time.Minute)
+		}
+
+		// Refresh logins at 0, 1, 3, 7 and 15 minutes into the refresh window.
+		assertLogins(t, cloud, 1+5)
+		if got := logged.count(logLoginFailed); got != 5 {
+			t.Errorf("logged %d failed logins, want one line per attempt (5)", got)
+		}
+
+		time.Sleep(time.Hour)
+		assertUnavailable(t, tokens, messageServerErr)
+	})
+}
+
+// The gateway accepts the old token for the whole refresh window while the
+// logins for a new one fail. That acceptance says nothing about those logins.
+func TestLoginTokens_FailingRefreshKeepsBackingOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		atPresent()
+		lifetime := 100 * 24 * time.Hour
+		cloud := &fakeCloud{issue: func() string { return signedToken(t, time.Now(), time.Now().Add(lifetime)) }}
+		tokens := openStoredTokens(t, cloud, &memoryState{}, testLogger())
+		mustToken(t, tokens)
+		cloud.set(func(c *fakeCloud) { c.loginStatus = http.StatusInternalServerError })
+		time.Sleep(lifetime * 9 / 10)
+
+		for range 5 * 24 * 12 {
+			mustToken(t, tokens)
+			tokens.Accepted(t.Context())
+			time.Sleep(5 * time.Minute)
+		}
+
+		// Day one: after 0, 5, 10, 15, 20, 35, 70, 135, 265, 525 and 1040
+		// minutes. Then one a day.
+		assertLogins(t, cloud, 1+11+4)
+	})
+}
+
 func TestLoginTokens_RejectedTokenIsReplacedOnceThenBacksOff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		atPresent()
 		cloud, path := owningCloud(t), tokenFilePath(t)
 		tokens := openTestTokens(t, cloud, path)
 		first := mustToken(t, tokens)
@@ -456,6 +465,7 @@ func TestLoginTokens_RejectedTokenIsReplacedOnceThenBacksOff(t *testing.T) {
 // token: the gateway may accept it again on the next poll.
 func TestLoginTokens_RejectedTokenStaysInUseWhileLoginsFail(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		atPresent()
 		cloud, path := owningCloud(t), tokenFilePath(t)
 		tokens := openTestTokens(t, cloud, path)
 		token := mustToken(t, tokens)
@@ -475,7 +485,7 @@ func TestLoginTokens_RejectedTokenStaysInUseWhileLoginsFail(t *testing.T) {
 		if got := mustToken(t, openTestTokens(t, cloud, path)); got != token {
 			t.Error("a restart lost the rejected token")
 		}
-		time.Sleep(time.Minute)
+		time.Sleep(blockedBackoffBase)
 		mustToken(t, openTestTokens(t, cloud, path))
 		assertLogins(t, cloud, 3)
 
@@ -491,14 +501,132 @@ func TestLoginTokens_RejectedTokenStaysInUseWhileLoginsFail(t *testing.T) {
 	})
 }
 
+func TestLoginTokens_RejectionOfAnOlderTokenIsIgnored(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		atPresent()
+		cloud, path := owningCloud(t), tokenFilePath(t)
+		tokens := openTestTokens(t, cloud, path)
+		current := mustToken(t, tokens)
+
+		tokens.Rejected(t.Context(), "older-token")
+		tokens.Rejected(t.Context(), "")
+
+		if got := mustToken(t, tokens); got != current || storedState(t, path).Rejected {
+			t.Error("the rejection of an older token marked the current one")
+		}
+		assertLogins(t, cloud, 1)
+	})
+}
+
+func TestLoginTokens_DeferredLoginSurvivesARestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		atPresent()
+		cloud, file := failingCloud(), tokenFilePath(t)
+		assertUnavailable(t, openTestTokens(t, cloud, file), messageServerErr)
+		assertUnavailable(t, openTestTokens(t, cloud, file), messageNotBefore)
+		assertLogins(t, cloud, 1)
+
+		time.Sleep(time.Minute)
+		assertUnavailable(t, openTestTokens(t, cloud, file), messageServerErr)
+		assertUnavailable(t, openTestTokens(t, cloud, file), messageNotBefore)
+		time.Sleep(2*time.Minute - time.Second)
+		assertUnavailable(t, openTestTokens(t, cloud, file), messageNotBefore)
+		assertLogins(t, cloud, 2)
+	})
+}
+
+func TestLoginTokens_BlockedLoginSaysWhenTheNextAttemptIs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		atPresent()
+		tokens := openTestTokens(t, blockedCloud(), tokenFilePath(t))
+		next := time.Now().Add(blockedBackoffBase).UTC().Format(time.RFC3339)
+
+		assertUnavailable(t, tokens, messageBlocked+" (HTTP 406 on login); "+messageNotBefore+" "+next)
+		assertUnavailable(t, tokens, messageBlocked+" (HTTP 406 on login); "+messageNotBefore+" "+next)
+	})
+}
+
+// The first request after a block comes 6 hours later, then 12, then one a day.
+func TestLoginTokens_BlockedLoginWaitsLong(t *testing.T) {
+	tests := map[string]*fakeCloud{
+		"406 on the login":         {loginStatus: http.StatusNotAcceptable},
+		"429 on the login":         {loginStatus: http.StatusTooManyRequests},
+		"429 on the token request": {tokenStatus: http.StatusTooManyRequests},
+	}
+	for name, cloud := range tests {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				atPresent()
+				cloud.issue = func() string { return yearToken(t) }
+				tokens := openTestTokens(t, cloud, tokenFilePath(t))
+
+				attempts := attemptTimes(t, cloud, tokens, 72*time.Hour)
+
+				want := []time.Duration{0, 6 * time.Hour, 18 * time.Hour, 42 * time.Hour, 66 * time.Hour}
+				if !slices.Equal(attempts, want) {
+					t.Errorf("attempts after %v, want %v", attempts, want)
+				}
+			})
+		})
+	}
+}
+
+// attemptTimes polls for a token every minute and returns when a login went out.
+func attemptTimes(t *testing.T, cloud *fakeCloud, tokens *LoginTokens, period time.Duration) []time.Duration {
+	t.Helper()
+	started := time.Now()
+	var attempts []time.Duration
+	for time.Since(started) < period {
+		before := cloud.loginCount()
+		assertUnavailable(t, tokens, messageNotBefore)
+		if cloud.loginCount() != before {
+			attempts = append(attempts, time.Since(started))
+		}
+		time.Sleep(time.Minute)
+	}
+	return attempts
+}
+
+func TestLoginTokens_HonoursRetryAfter(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		header string
+		want   time.Duration
+	}{
+		{"server error", http.StatusServiceUnavailable, "3600", time.Hour},
+		{"block with a shorter Retry-After", http.StatusTooManyRequests, "3600", blockedBackoffBase},
+		{"block with a longer Retry-After", http.StatusTooManyRequests, "43200", 12 * time.Hour},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				atPresent()
+				cloud := &fakeCloud{loginStatus: tt.status, retryAfter: tt.header}
+				tokens := openTestTokens(t, cloud, tokenFilePath(t))
+				assertUnavailable(t, tokens, messageNotBefore)
+
+				time.Sleep(tt.want - time.Second)
+				assertUnavailable(t, tokens, messageNotBefore)
+				assertLogins(t, cloud, 1)
+
+				time.Sleep(time.Second)
+				assertUnavailable(t, tokens, messageNotBefore)
+				assertLogins(t, cloud, 2)
+			})
+		})
+	}
+}
+
 // A gateway that accepts a new token once must not clear the backoff.
 func TestLoginTokens_BackoffClearsAfterADayOfAcceptedTokens(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cloud, path := blockedCloud(), tokenFilePath(t)
+		atPresent()
+		cloud, path := failingCloud(), tokenFilePath(t)
 		cloud.issue = func() string { return yearToken(t) }
 		tokens := openTestTokens(t, cloud, path)
 		for range 4 {
-			assertUnavailable(t, tokens, messageBlocked)
+			assertUnavailable(t, tokens, messageServerErr)
 			time.Sleep(time.Hour)
 		}
 		cloud.set(func(c *fakeCloud) { c.loginStatus = http.StatusOK })
@@ -518,16 +646,35 @@ func TestLoginTokens_BackoffClearsAfterADayOfAcceptedTokens(t *testing.T) {
 	})
 }
 
+func TestLoginTokens_UnusableIssuedToken(t *testing.T) {
+	tests := map[string]func() string{
+		"not a token":     func() string { return "<html>maintenance</html>" },
+		"expired already": func() string { return signedToken(t, time.Time{}, time.Now().Add(-time.Hour)) },
+	}
+	for name, issue := range tests {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				atPresent()
+				cloud := &fakeCloud{issue: issue}
+				tokens := openTestTokens(t, cloud, tokenFilePath(t))
+				assertUnavailable(t, tokens, "enphase token request")
+				assertUnavailable(t, tokens, messageNotBefore)
+				assertLogins(t, cloud, 1)
+			})
+		})
+	}
+}
+
+// A refresh that cannot be recorded is not sent. That must not stay silent
+// until the token expires.
 func TestLoginTokens_NoLoginWhenTheAttemptCannotBeRecorded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		atPresent()
 		diskFull := errors.New("no space left on device")
 		cloud := &fakeCloud{issue: func() string { return signedToken(t, time.Now(), time.Now().Add(10*time.Hour)) }}
 		logger, logged := capturedLogger()
 		store := &memoryState{}
-		tokens, err := openLoginTokens(cloud.login(logger), store, logger)
-		if err != nil {
-			t.Fatal(err)
-		}
+		tokens := openStoredTokens(t, cloud, store, logger)
 		token := mustToken(t, tokens)
 		store.failNextSaves(diskFull)
 
@@ -538,12 +685,12 @@ func TestLoginTokens_NoLoginWhenTheAttemptCannotBeRecorded(t *testing.T) {
 			}
 			time.Sleep(time.Minute)
 		}
-		if got := logged.count("level=ERROR msg=\"enphase login not attempted"); got != 3 {
+		if got := logged.count(logFileUnusable); got != 3 {
 			t.Errorf("logged %d refreshes that could not happen, want 3: %s", got, logged)
 		}
 
 		time.Sleep(time.Hour)
-		_, err = tokens.Token(t.Context())
+		_, err := tokens.Token(t.Context())
 		if !errors.Is(err, domain.ErrDeviceUnavailable) || !errors.Is(err, diskFull) {
 			t.Errorf("Token() error = %v, want an unavailable error that wraps the save error", err)
 		}
@@ -551,44 +698,107 @@ func TestLoginTokens_NoLoginWhenTheAttemptCannotBeRecorded(t *testing.T) {
 	})
 }
 
-func TestLoginTokens_KeepsTheTokenWhenSavingItFails(t *testing.T) {
-	logger, logged := capturedLogger()
-	cloud := owningCloud(t)
-	store := &memoryState{failFrom: 3, err: errors.New("no space left on device")}
-	tokens, err := openLoginTokens(cloud.login(logger), store, logger)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	token := mustToken(t, tokens)
-	tokens.Rejected(t.Context(), token)
-
-	if got := mustToken(t, tokens); got != token {
-		t.Error("the token was lost with the failed save")
-	}
-	if got := logged.count("failed to save the enphase token file"); got != 2 {
-		t.Errorf("logged %d save failures, want 2", got)
-	}
-	assertNoSecret(t, "log", logged.String(), token)
-	assertLogins(t, cloud, 1)
-}
-
-// A probe next to the service, or a second container, shares the file.
-func TestLoginTokens_SecondProcessAdoptsWhatTheFirstStored(t *testing.T) {
+// The file is the only state. While it cannot be read, the token that was
+// read last is still good for the gateway, and no login is sent.
+func TestLoginTokens_UnreadableFileHandsOutTheLastToken(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cloud, path := owningCloud(t), tokenFilePath(t)
-		first, second := openTestTokens(t, cloud, path), openTestTokens(t, cloud, path)
+		atPresent()
+		ioError := errors.New("input/output error")
+		cloud := &fakeCloud{issue: func() string { return signedToken(t, time.Now(), time.Now().Add(10*time.Hour)) }}
+		logger, logged := capturedLogger()
+		store := &memoryState{}
+		tokens := openStoredTokens(t, cloud, store, logger)
+		token := mustToken(t, tokens)
+		store.failLoads(ioError)
 
-		token := mustToken(t, first)
-		if got := mustToken(t, second); got != token {
-			t.Error("the second process did not adopt the stored token")
+		for range 3 {
+			time.Sleep(3 * time.Hour)
+			if got := mustToken(t, tokens); got != token {
+				t.Fatal("the last token was not handed out")
+			}
+			tokens.Accepted(t.Context())
+		}
+		if got := logged.count(logFileUnusable); got != 3 {
+			t.Errorf("logged %d unreadable files, want 3: %s", got, logged)
+		}
+
+		time.Sleep(time.Hour)
+		_, err := tokens.Token(t.Context())
+		if !errors.Is(err, domain.ErrDeviceUnavailable) || !errors.Is(err, ioError) {
+			t.Errorf("Token() error after the expiry = %v, want an unavailable error that wraps the read error", err)
 		}
 		assertLogins(t, cloud, 1)
 	})
 }
 
-func TestLoginTokens_SecondProcessAdoptsTheBackoff(t *testing.T) {
+// The attempt is on record, the token is not: the next poll finds no token in
+// the file. It must not answer that with another login.
+func TestLoginTokens_TokenThatCannotBeSavedCostsNoSecondLogin(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		atPresent()
+		logger, logged := capturedLogger()
+		cloud := owningCloud(t)
+		store := &memoryState{failFrom: 3, saveErr: errors.New("no space left on device")}
+		tokens := openStoredTokens(t, cloud, store, logger)
+
+		token := mustToken(t, tokens)
+
+		if got := logged.count(logFileUnusable); got != 1 {
+			t.Errorf("logged %d save failures, want 1", got)
+		}
+		assertNoSecret(t, "log", logged.String(), token)
+		assertUnavailable(t, tokens, messageNotBefore)
+		assertLogins(t, cloud, 1)
+	})
+}
+
+func TestLoginTokens_ConcurrentCallersShareOneLogin(t *testing.T) {
+	cloud, path := owningCloud(t), tokenFilePath(t)
+
+	var callers sync.WaitGroup
+	for range 4 {
+		tokens := openTestTokens(t, cloud, path)
+		for range 2 {
+			callers.Go(func() {
+				if _, err := tokens.Token(t.Context()); err != nil {
+					t.Errorf("Token() error: %v", err)
+				}
+				tokens.Accepted(t.Context())
+			})
+		}
+	}
+	callers.Wait()
+
+	assertLogins(t, cloud, 1)
+}
+
+// A probe next to the service, or a second container, shares the file.
+func TestLoginTokens_SecondProcessSeesWhatTheFirstStored(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		atPresent()
+		cloud, path := owningCloud(t), tokenFilePath(t)
+		first, second := openTestTokens(t, cloud, path), openTestTokens(t, cloud, path)
+		stale := mustToken(t, second)
+		time.Sleep(48 * time.Hour)
+		first.Rejected(t.Context(), stale)
+
+		token := mustToken(t, first)
+		second.Rejected(t.Context(), stale)
+		second.Accepted(t.Context())
+
+		if got := mustToken(t, second); got != token || got == stale {
+			t.Error("the second process did not take over the new token")
+		}
+		if stored := storedState(t, path); stored.Token != token || stored.Rejected || stored.Login.Failures != 2 {
+			t.Errorf("stored state = %+v, want the new token, unmarked, after 2 logins", stored)
+		}
+		assertLogins(t, cloud, 2)
+	})
+}
+
+func TestLoginTokens_SecondProcessSeesTheBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		atPresent()
 		cloud, path := blockedCloud(), tokenFilePath(t)
 		first, second := openTestTokens(t, cloud, path), openTestTokens(t, cloud, path)
 
@@ -600,18 +810,22 @@ func TestLoginTokens_SecondProcessAdoptsTheBackoff(t *testing.T) {
 
 // An internet outage is no reason to back off for a day: no login reached
 // Enphase.
-func TestLoginTokens_UnreachedLoginDoesNotCount(t *testing.T) {
+func TestLoginTokens_UnsentLoginDoesNotCount(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		atPresent()
 		cloud, path := owningCloud(t), tokenFilePath(t)
-		cloud.dialErr = &net.OpError{Op: dialOperation, Net: "tcp", Err: errors.New("network is unreachable")}
+		cloud.dialErr = &net.OpError{Op: dialOperation, Err: errors.New("network is unreachable")}
 		tokens := openTestTokens(t, cloud, path)
+		started := time.Now()
 
 		for range 18 * 60 / 5 {
 			assertUnavailable(t, tokens, "network is unreachable")
-			time.Sleep(unreachedWait)
+			time.Sleep(unsentWait)
 		}
-		if got := storedState(t, path).Login.Failures; got != 0 {
-			t.Errorf("failures after the outage = %d, want 0", got)
+		want := loginBudget{NextLoginAfter: started.Add(18 * time.Hour)}
+		if got := storedState(t, path).Login; got.Failures != 0 || !got.NextLoginAfter.Equal(want.NextLoginAfter) ||
+			!got.LastAttempt.IsZero() {
+			t.Errorf("budget after the outage = %+v, want %+v", got, want)
 		}
 
 		cloud.set(func(c *fakeCloud) { c.dialErr = nil })
@@ -620,29 +834,37 @@ func TestLoginTokens_UnreachedLoginDoesNotCount(t *testing.T) {
 	})
 }
 
-func TestLoginTokens_UnreachedLoginWaitsFiveMinutes(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		cloud := owningCloud(t)
-		cloud.dialErr = &net.DNSError{Err: "no such host", Name: "enlighten.enphaseenergy.com", IsNotFound: true}
-		store := &memoryState{}
-		tokens, err := openLoginTokens(cloud.login(testLogger()), store, testLogger())
-		if err != nil {
-			t.Fatal(err)
-		}
-		started := time.Now()
+// Enlighten has counted the login when the request to Entrez finds no
+// connection. Treating that as not sent would repeat it every 5 minutes.
+func TestLoginTokens_ConnectionFailureAfterTheLoginCounts(t *testing.T) {
+	tests := map[string]error{
+		"name does not resolve": &net.DNSError{Err: "no such host", Name: "entrez.enphaseenergy.com", IsNotFound: true},
+		"dial fails":            &net.OpError{Op: dialOperation, Err: errors.New("connection refused")},
+	}
+	for name, dialErr := range tests {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				atPresent()
+				cloud := owningCloud(t)
+				cloud.dialErr, cloud.dialErrPath = dialErr, testTokensPath
+				tokens := openStoredTokens(t, cloud, &memoryState{}, testLogger())
 
-		assertUnavailable(t, tokens, "no such host")
+				for range 24 * 60 {
+					assertUnavailable(t, tokens, messageNotBefore)
+					time.Sleep(time.Minute)
+				}
 
-		want := loginBudget{NextLoginAfter: started.Add(unreachedWait)}
-		if got := store.stored().Login; got != want {
-			t.Errorf("budget = %+v, want %+v", got, want)
-		}
-	})
+				// After 0, 1, 3, 7, ... 1023 minutes.
+				assertLogins(t, cloud, 11)
+			})
+		})
+	}
 }
 
 // A login that Enphase accepted and never answered may have counted there.
 func TestLoginTokens_HangingLoginCountsAsOneAttempt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		atPresent()
 		cloud, path := owningCloud(t), tokenFilePath(t)
 		cloud.hang = true
 		tokens := openTestTokens(t, cloud, path)
@@ -664,5 +886,71 @@ func TestLoginTokens_HangingLoginCountsAsOneAttempt(t *testing.T) {
 		if got := storedState(t, path).Login.Failures; got != 1 {
 			t.Errorf("failures = %d, want 1", got)
 		}
+	})
+}
+
+func TestLoginTokens_NoSecretInLogsOrErrors(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		atPresent()
+		issued := yearToken(t)
+		cloud := &fakeCloud{issue: func() string { return issued }}
+		logger, logged := capturedLogger()
+		tokens := openStoredTokens(t, cloud, stateFile{path: tokenFilePath(t)}, logger)
+		var failures []string
+		poll := func() {
+			token, tokenErr := tokens.Token(t.Context())
+			if tokenErr != nil {
+				failures = append(failures, tokenErr.Error())
+			}
+			tokens.Rejected(t.Context(), token)
+			time.Sleep(25 * time.Hour)
+		}
+
+		for _, status := range []int{http.StatusNotAcceptable, http.StatusUnauthorized, http.StatusBadGateway} {
+			cloud.set(func(c *fakeCloud) { c.loginStatus, c.retryAfter = status, "60" })
+			poll()
+		}
+		cloud.set(func(c *fakeCloud) { c.loginStatus, c.tokenStatus = http.StatusOK, http.StatusForbidden })
+		poll()
+		cloud.set(func(c *fakeCloud) { c.tokenStatus = http.StatusOK })
+		poll()
+
+		if len(failures) != 4 || cloud.loginCount() != 5 {
+			t.Fatalf("failures = %d, logins = %d, want 4 and 5", len(failures), cloud.loginCount())
+		}
+		assertNoSecret(t, "errors", strings.Join(failures, "\n"), issued)
+		assertNoSecret(t, "log", logged.String(), issued)
+	})
+}
+
+// An owner token lives 180 days. Its refresh starts 30 days before the expiry,
+// so that a login that fails can be repaired in time. While Enphase blocks
+// the login for all of those days, the token stays in use and the logins
+// follow the budget.
+func TestLoginTokens_BlockedRefreshOfAnOwnerToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		atPresent()
+		const lifetime = 180 * 24 * time.Hour
+		cloud := &fakeCloud{issue: func() string { return signedToken(t, time.Now(), time.Now().Add(lifetime)) }}
+		tokens := openStoredTokens(t, cloud, &memoryState{}, testLogger())
+		token := mustToken(t, tokens)
+		cloud.set(func(c *fakeCloud) { c.loginStatus = http.StatusNotAcceptable })
+
+		time.Sleep(lifetime - maxRefreshWindow - time.Second)
+		mustToken(t, tokens)
+		assertLogins(t, cloud, 1)
+		time.Sleep(time.Second)
+
+		for range maxRefreshWindow / (5 * time.Minute) {
+			if got := mustToken(t, tokens); got != token {
+				t.Fatal("the valid token was not handed out during the failing refresh")
+			}
+			tokens.Accepted(t.Context())
+			time.Sleep(5 * time.Minute)
+		}
+
+		// After 0, 6 and 18 hours, then every 24 hours.
+		assertLogins(t, cloud, 1+32)
+		assertUnavailable(t, tokens, messageBlocked)
 	})
 }

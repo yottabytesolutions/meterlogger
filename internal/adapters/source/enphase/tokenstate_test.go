@@ -1,6 +1,8 @@
 package enphase
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,33 +114,182 @@ func TestTokenState_Sane(t *testing.T) {
 	}
 }
 
-func TestTokenState_Merged(t *testing.T) {
-	at := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
-	ours := tokenState{
-		Serial: testSerial, Token: "ours", Obtained: at, Rejected: true,
-		Login: loginBudget{Failures: 2, NextLoginAfter: at.Add(time.Minute)},
+func TestTokenState_Proven(t *testing.T) {
+	login := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	token := gatewayToken{raw: "t", issuedAt: login, expiresAt: login.Add(12 * time.Hour)}
+	good := tokenState{
+		Serial: testSerial, Token: token.raw, Obtained: login,
+		Login: loginBudget{Failures: 3, LastAttempt: login, NextLoginAfter: login.Add(4 * time.Minute)},
 	}
-	newerToken := tokenState{Serial: testSerial, Token: "theirs", Obtained: at.Add(time.Second)}
-	laterLogin := tokenState{Serial: testSerial, Login: loginBudget{Failures: 5, NextLoginAfter: at.Add(time.Hour)}}
-	oursWithLaterLogin := ours
-	oursWithLaterLogin.Login = laterLogin.Login
+	rejected, failedSince, empty := good, good, good
+	rejected.Rejected = true
+	failedSince.Login.LastAttempt = login.Add(time.Minute)
+	empty.Token = ""
 	tests := []struct {
-		name   string
-		stored tokenState
-		want   tokenState
+		name         string
+		state        tokenState
+		after        time.Duration
+		wantFailures int
 	}{
-		{"same state", ours, ours},
-		{"empty file", tokenState{Serial: testSerial}, ours},
-		{"older token", tokenState{Serial: testSerial, Token: "old", Obtained: at.Add(-time.Hour)}, ours},
-		{"newer token", newerToken, newerToken},
-		{"login put off for longer", laterLogin, oursWithLaterLogin},
+		{"before the refresh window", good, 9*time.Hour - time.Second, 3},
+		{"in the refresh window", good, 9 * time.Hour, 0},
+		{"after a day", good, 24 * time.Hour, 0},
+		{"rejected by the gateway", rejected, 24 * time.Hour, 3},
+		{"a later login failed", failedSince, 24 * time.Hour, 3},
+		{"no token", empty, 24 * time.Hour, 3},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := ours.merged(tt.stored); got != tt.want {
-				t.Errorf("merged() = %+v, want %+v", got, tt.want)
+			got := tt.state.proven(login.Add(tt.after), token)
+			want := tt.state
+			want.Login.Failures = tt.wantFailures
+			if got != want {
+				t.Errorf("proven() = %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+const (
+	changedToken = "new"
+	spentToken   = "spent"
+)
+
+func TestTokenStore_UpdateSavesOnlyWhatChanged(t *testing.T) {
+	failed := errors.New("decided against it")
+	tests := []struct {
+		name      string
+		change    stateChange
+		wantSaves int
+		wantToken string
+		wantErr   error
+	}{
+		{
+			"unchanged",
+			func(stored tokenState, _ func(tokenState) error) (tokenState, error) { return stored, nil },
+			0, "", nil,
+		},
+		{
+			"changed",
+			func(stored tokenState, _ func(tokenState) error) (tokenState, error) {
+				stored.Token = changedToken
+				return stored, nil
+			},
+			1, changedToken, nil,
+		},
+		{
+			"changed with an error",
+			func(stored tokenState, _ func(tokenState) error) (tokenState, error) {
+				stored.Token = changedToken
+				return stored, failed
+			},
+			1, changedToken, failed,
+		},
+		{
+			"checkpoint, then unchanged",
+			func(stored tokenState, checkpoint func(tokenState) error) (tokenState, error) {
+				stored.Token = spentToken
+				return stored, checkpoint(stored)
+			},
+			1, spentToken, nil,
+		},
+		{
+			"checkpoint, then changed",
+			func(stored tokenState, checkpoint func(tokenState) error) (tokenState, error) {
+				stored.Token = spentToken
+				err := checkpoint(stored)
+				stored.Token = changedToken
+				return stored, err
+			},
+			2, changedToken, nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			storage := &memoryState{}
+
+			err := tokenStore{storage}.Update(t.Context(), tt.change)
+
+			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
+				t.Errorf("Update() error = %v, want %v", err, tt.wantErr)
+			}
+			if storage.saveCount() != tt.wantSaves || storage.stored().Token != tt.wantToken {
+				t.Errorf("saves = %d, stored token = %q, want %d and %q",
+					storage.saveCount(), storage.stored().Token, tt.wantSaves, tt.wantToken)
+			}
+		})
+	}
+}
+
+func TestTokenStore_FailuresAreTokenFileErrors(t *testing.T) {
+	broken := errors.New("input/output error")
+	change := func(stored tokenState, checkpoint func(tokenState) error) (tokenState, error) {
+		stored.Token = changedToken
+		return stored, checkpoint(stored)
+	}
+	tests := map[string]stateStorage{
+		"load": &memoryState{loadErr: broken},
+		"save": &memoryState{failFrom: 1, saveErr: broken},
+		"lock": lockFails{memoryState: &memoryState{}, err: broken},
+	}
+	for name, storage := range tests {
+		t.Run(name, func(t *testing.T) {
+			store := tokenStore{storage}
+			for call, err := range map[string]error{
+				"Update": store.Update(t.Context(), change),
+				"Check":  store.Check(t.Context()),
+			} {
+				if !errors.Is(err, errTokenFile) || !errors.Is(err, broken) ||
+					!strings.Contains(err.Error(), tokenFileAdvice) {
+					t.Errorf("%s() error = %v, want a token file error with the cause and the advice", call, err)
+				}
+			}
+		})
+	}
+}
+
+type lockFails struct {
+	*memoryState
+
+	err error
+}
+
+func (l lockFails) Lock(context.Context) (func() error, error) { return nil, l.err }
+
+func TestStateFile_LockExcludesAndHonoursTheContext(t *testing.T) {
+	file := stateFile{path: filepath.Join(t.TempDir(), "enphase.json")}
+	unlock, err := file.Lock(t.Context())
+	if err != nil {
+		t.Fatalf("Lock() error: %v", err)
+	}
+
+	waiting, cancel := context.WithTimeout(t.Context(), 4*lockPollInterval)
+	defer cancel()
+	if _, err = file.Lock(waiting); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Lock() of a locked file = %v, want it to give up with the context", err)
+	}
+
+	released := make(chan error, 1)
+	go func() {
+		second, lockErr := file.Lock(t.Context())
+		if lockErr == nil {
+			lockErr = second()
+		}
+		released <- lockErr
+	}()
+	time.Sleep(2 * lockPollInterval)
+	if err = unlock(); err != nil {
+		t.Fatalf("unlock error: %v", err)
+	}
+	if err = <-released; err != nil {
+		t.Errorf("Lock() after the release = %v, want the lock", err)
+	}
+}
+
+func TestStateFile_LockInMissingDirectory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing", "enphase.json")
+	if _, err := (stateFile{path: path}).Lock(t.Context()); err == nil || !strings.Contains(err.Error(), path) {
+		t.Errorf("Lock() error = %v, want one that names the file", err)
 	}
 }
 

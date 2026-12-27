@@ -63,14 +63,54 @@ func TestLoginBudget_SpendRecordsTheAttempt(t *testing.T) {
 func TestLoginBudget_Proven(t *testing.T) {
 	attempt := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
 	budget := loginBudget{Failures: 4, LastAttempt: attempt, NextLoginAfter: attempt.Add(8 * time.Minute)}
-	for wait, wantFailures := range map[time.Duration]int{
-		0: 4, time.Hour: 4, provenAfter - time.Second: 4, provenAfter: 0, 30 * provenAfter: 0,
+	tests := []struct {
+		name          string
+		lasted        time.Duration
+		fromLastLogin bool
+		refreshDue    bool
+		wantFailures  int
+	}{
+		{"just logged in", 0, true, false, 4},
+		{"an hour, refresh due", time.Hour, true, true, 4},
+		{"just under three hours, refresh due", minProvenAfter - time.Second, true, true, 4},
+		{"three hours, refresh due", minProvenAfter, true, true, 0},
+		{"three hours, no refresh due", minProvenAfter, true, false, 4},
+		{"just under a day, no refresh due", provenAfter - time.Second, true, false, 4},
+		{"a day", provenAfter, true, false, 0},
+		{"a month", 30 * provenAfter, true, false, 0},
+		{"a day, token not from the last login", provenAfter, false, false, 4},
+		{"a month, refresh due, token not from the last login", 30 * provenAfter, false, true, 4},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := budget.proven(attempt.Add(tt.lasted), tt.fromLastLogin, tt.refreshDue)
+			if got.Failures != tt.wantFailures || !got.NextLoginAfter.Equal(budget.NextLoginAfter) ||
+				!got.LastAttempt.Equal(budget.LastAttempt) {
+				t.Errorf("proven() = %+v, want %d failures and the same times", got, tt.wantFailures)
+			}
+		})
+	}
+}
+
+func TestLoginBudget_Blocked(t *testing.T) {
+	attempt := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	for failures, want := range map[int]time.Duration{
+		1: 6 * time.Hour, 2: 12 * time.Hour, 3: 24 * time.Hour, 4: 24 * time.Hour, 40: 24 * time.Hour,
 	} {
-		got := budget.proven(attempt.Add(wait))
-		if got.Failures != wantFailures || !got.NextLoginAfter.Equal(budget.NextLoginAfter) {
-			t.Errorf("proven() %s after the login = %+v, want %d failures and the same next login",
-				wait, got, wantFailures)
+		spent := loginBudget{Failures: failures, LastAttempt: attempt, NextLoginAfter: attempt.Add(time.Minute)}
+		if got := spent.blocked(); !got.NextLoginAfter.Equal(attempt.Add(want)) || got.Failures != failures {
+			t.Errorf("blocked() after %d failures = %+v, want the next login %s later", failures, got, want)
 		}
+	}
+}
+
+func TestLoginBudget_Unsent(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	before := loginBudget{Failures: 3, LastAttempt: now.Add(-time.Hour), NextLoginAfter: now.Add(-time.Minute)}
+	want := before
+	want.NextLoginAfter = now.Add(unsentWait)
+	if got := before.unsent(now); got != want {
+		t.Errorf("unsent() = %+v, want %+v", got, want)
 	}
 }
 
@@ -107,7 +147,7 @@ func TestLoginBudget_Sane(t *testing.T) {
 }
 
 func TestMaxLoginWaitCoversEveryWait(t *testing.T) {
-	if maxLoginWait < maxLoginBackoff || maxLoginWait < unreachedWait {
+	if maxLoginWait < maxLoginBackoff || maxLoginWait < unsentWait {
 		t.Errorf("maxLoginWait = %s is shorter than a wait the code produces", maxLoginWait)
 	}
 }

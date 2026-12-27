@@ -121,8 +121,17 @@ Since the Envoy uses a self-signed certificate, TLS verification is disabled for
 A changed password or serial takes effect at the next attempt. To try at once, stop MeterLogger,
 delete the file named in `Enphase.TokenFile` and start it again. Do this once, not in a loop.
 
-`enphase login not attempted: the token file is unusable` means the file could not be read or
-written, for example on a full disk. No login is sent until that is repaired.
+`enphase token file unusable; no login is attempted` means the file or its lock could not be read
+or written, for example on a full disk or with a wrong owner. The error names the path. No login
+is sent until that is repaired. A token that was read before stays in use.
+
+`enphase login failed` while the readings continue means that the refresh of the token fails. It
+starts 30 days before the token expires. The log line says when the next attempt is; repair the
+cause before the expiry. `Enphase.Token expires soon` means a configured token is in its last 30
+days: create a new one at <https://entrez.enphaseenergy.com> and replace it in the config.
+
+`the system clock is before 2026` means the host has not set its clock yet. No login is sent and
+a stored token stays in use. Fix the time synchronisation.
 
 ### Enphase blocks the login (HTTP 406)
 
@@ -135,14 +144,14 @@ level=WARN msg="solar gateway unavailable; retrying next poll" error="device una
 ```
 
 The second line repeats on every poll and `/readyz` reports the solar gateway as unavailable. No
-login is sent between the attempts. The wait doubles after every attempt, up to 24 hours. A token
-that has not expired stays in use meanwhile, so the readings continue.
+login is sent between the attempts. After a 406 or 429 the next attempt comes 6 hours later, then
+12, then once a day. A token that has not expired stays in use meanwhile, so the readings continue.
 
 1. Stop the solar container, so that nothing logs in while the block is lifted.
 2. Reset the password of the Enlighten account, as Enphase support advises, and put the new
    password in the config.
 3. Give the container a volume at `/var/lib/meterlogger`, so that a new container does not log in
-   again. Or create a token at <https://entrez.enphaseenergy.com> from another network and set
+   again and keeps the wait. Or create a token at <https://entrez.enphaseenergy.com> from another network and set
    `Enphase.Token`: MeterLogger then needs no login at all.
 4. Start the container again.
 

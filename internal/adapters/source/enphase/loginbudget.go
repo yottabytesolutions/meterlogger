@@ -9,16 +9,28 @@ import (
 const (
 	loginBackoffBase = time.Minute
 	maxLoginBackoff  = 24 * time.Hour
+	// An address or account that Enphase blocks stays blocked for a long
+	// time, and every login can extend that.
+	blockedBackoffBase = 6 * time.Hour
 	// The longest a login is ever put off. A Retry-After or a stored time
 	// beyond it is cut back, so one odd answer or a wrong clock cannot stop
 	// logins for good.
 	maxLoginWait = 30 * 24 * time.Hour
-	// A login that never reached Enphase says nothing about the account.
-	unreachedWait = 5 * time.Minute
-	// A token counts as good when the gateway still accepts it this long
-	// after the last login.
-	provenAfter = 24 * time.Hour
+	// A login that was never sent says nothing about the account.
+	unsentWait = 5 * time.Minute
+	// A login counts as good when its token lasts a day, or up to its
+	// refresh for a token that lives shorter, but never under three hours.
+	provenAfter    = 24 * time.Hour
+	minProvenAfter = 3 * time.Hour
+	// 2026-01-01T00:00:00Z. A clock before it was never set: a host without
+	// a battery starts in 1970.
+	clockFloorUnix = 1767225600
 )
+
+// clockTrusted guards every decision that compares a stored time with now.
+func clockTrusted(now time.Time) bool {
+	return now.Unix() >= clockFloorUnix
+}
 
 // loginBudget limits how often the Enphase cloud is asked for a token. Enphase
 // blocks an address that logs in too often, so every attempt is counted, also
@@ -45,10 +57,27 @@ func (b loginBudget) notBefore(t time.Time) loginBudget {
 	return b
 }
 
-// proven clears the count once the gateway has accepted tokens for a day
-// without a new login. It keeps NextLoginAfter.
-func (b loginBudget) proven(now time.Time) loginBudget {
-	if now.Sub(b.LastAttempt) >= provenAfter {
+// unsent takes back nothing: it is called on the budget from before the
+// attempt, and only puts the next one off for a short time.
+func (b loginBudget) unsent(now time.Time) loginBudget {
+	return b.notBefore(now.Add(unsentWait))
+}
+
+// blocked puts the next login off by 6 hours, doubling up to 24.
+func (b loginBudget) blocked() loginBudget {
+	return b.notBefore(b.LastAttempt.Add(blockedBackoff(b.Failures)))
+}
+
+// proven clears the count when the last login has shown to be good. It is
+// good when it brought the current token (fromLastLogin), the gateway has not
+// rejected that token, and the token has lasted long enough: a day, or until
+// its refresh is due for a token that lives shorter. It keeps NextLoginAfter.
+func (b loginBudget) proven(now time.Time, fromLastLogin, refreshDue bool) loginBudget {
+	lasted := now.Sub(b.LastAttempt)
+	if !fromLastLogin || lasted < minProvenAfter {
+		return b
+	}
+	if lasted >= provenAfter || refreshDue {
 		b.Failures = 0
 	}
 	return b
@@ -67,7 +96,17 @@ func (b loginBudget) sane(now time.Time) loginBudget {
 }
 
 func loginBackoff(failures int) time.Duration {
-	backoff := loginBackoffBase
+	return doubling(loginBackoffBase, failures)
+}
+
+func blockedBackoff(failures int) time.Duration {
+	return doubling(blockedBackoffBase, failures)
+}
+
+// doubling gives base for the first failure and twice the wait for every
+// further one, up to maxLoginBackoff.
+func doubling(base time.Duration, failures int) time.Duration {
+	backoff := base
 	for range failures - 1 {
 		if backoff >= maxLoginBackoff {
 			break

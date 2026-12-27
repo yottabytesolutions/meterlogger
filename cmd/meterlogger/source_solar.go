@@ -51,10 +51,10 @@ type solarReaders struct {
 
 // newSolarReaders builds the readers for the named solar gateway. Shared by
 // runSolarMeter and the solar probe so both exercise the same wiring.
-func newSolarReaders(gateway string, l *slog.Logger) (solarReaders, error) {
+func newSolarReaders(ctx context.Context, gateway string, l *slog.Logger) (solarReaders, error) {
 	switch gateway {
 	case config.SolarEnphase:
-		reader, err := newEnphaseReader(l)
+		reader, err := newEnphaseReader(ctx, l)
 		if err != nil {
 			return solarReaders{}, err
 		}
@@ -68,16 +68,16 @@ func newSolarReaders(gateway string, l *slog.Logger) (solarReaders, error) {
 
 // newEnphaseReader opens the token file, so an unusable Enphase.TokenFile
 // stops the start instead of the first login.
-func newEnphaseReader(l *slog.Logger) (*enphase.EnvoyReader, error) {
+func newEnphaseReader(ctx context.Context, l *slog.Logger) (*enphase.EnvoyReader, error) {
 	gateway := enphase.Config{EnvoyURL: cfg.Enphase.EnvoyURL, Serial: cfg.Enphase.Serial}
 	if cfg.Enphase.Token != "" {
-		token, err := enphase.NewConfiguredToken(cfg.Enphase.Token, l)
+		token, err := enphase.NewConfiguredToken(ctx, cfg.Enphase.Token, l)
 		if err != nil {
 			return nil, err
 		}
 		return enphase.NewEnvoyReader(gateway, token, l), nil
 	}
-	tokens, err := enphase.OpenLoginTokens(enphase.LoginConfig{
+	tokens, err := enphase.OpenLoginTokens(ctx, enphase.LoginConfig{
 		User:      cfg.Enphase.User,
 		Password:  cfg.Enphase.Password,
 		Serial:    cfg.Enphase.Serial,
@@ -120,7 +120,7 @@ func runSolarMeter(
 	}()
 
 	source := cfg.SolarSource()
-	readers, err := newSolarReaders(source.Name, l)
+	readers, err := newSolarReaders(ctx, source.Name, l)
 	if err == nil && source.Backfill && readers.history == nil {
 		err = fmt.Errorf("solar gateway %s has no history to backfill", source.Name)
 	}

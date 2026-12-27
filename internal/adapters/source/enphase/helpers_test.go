@@ -22,6 +22,8 @@ const (
 	testSessionID = "session-s3cret"
 	testSerial    = "122140012345"
 	testEnvoyURL  = "https://envoy.test"
+
+	testTokensPath = "/tokens"
 )
 
 func signedToken(t *testing.T, issuedAt, expiresAt time.Time) string {
@@ -62,6 +64,7 @@ type fakeCloud struct {
 	mu          sync.Mutex
 	logins      int
 	dialErr     error
+	dialErrPath string
 	hang        bool
 	loginStatus int
 	loginBody   string
@@ -75,7 +78,7 @@ type fakeCloud struct {
 func (c *fakeCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if r.URL.Path == "/tokens" {
+	if r.URL.Path == testTokensPath {
 		c.serveToken(w, r)
 		return
 	}
@@ -113,10 +116,14 @@ func (c *fakeCloud) serveToken(w http.ResponseWriter, r *http.Request) {
 }
 
 // RoundTrip serves a request in memory. dialErr stands for a cloud that
-// cannot be reached, hang for one that accepts the login and never answers.
+// cannot be reached, on every path or only on dialErrPath. hang stands for a
+// cloud that accepts the login and never answers.
 func (c *fakeCloud) RoundTrip(req *http.Request) (*http.Response, error) {
 	c.mu.Lock()
 	dialErr, hang := c.dialErr, c.hang
+	if c.dialErrPath != "" && req.URL.Path != c.dialErrPath {
+		dialErr = nil
+	}
 	if hang {
 		c.logins++
 	}
@@ -213,19 +220,24 @@ func (f *fakeTokens) Rejected(_ context.Context, token string) {
 func (f *fakeTokens) Accepted(context.Context) { f.accepted++ }
 
 // memoryState is a token file that lives in memory. It can refuse to save
-// from a given save on.
+// from a given save on, and refuse to load.
 type memoryState struct {
 	mu       sync.Mutex
 	state    tokenState
 	saves    int
 	failFrom int
-	err      error
+	saveErr  error
+	loadErr  error
+}
+
+func (*memoryState) Lock(context.Context) (func() error, error) {
+	return func() error { return nil }, nil
 }
 
 func (m *memoryState) Load() (tokenState, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.state, nil
+	return m.state, m.loadErr
 }
 
 func (m *memoryState) Save(state tokenState) error {
@@ -233,7 +245,7 @@ func (m *memoryState) Save(state tokenState) error {
 	defer m.mu.Unlock()
 	m.saves++
 	if m.failFrom != 0 && m.saves >= m.failFrom {
-		return m.err
+		return m.saveErr
 	}
 	m.state = state
 	return nil
@@ -242,13 +254,31 @@ func (m *memoryState) Save(state tokenState) error {
 func (m *memoryState) failNextSaves(err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.failFrom, m.err = m.saves+1, err
+	m.failFrom, m.saveErr = m.saves+1, err
+}
+
+func (m *memoryState) failLoads(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.loadErr = err
 }
 
 func (m *memoryState) stored() tokenState {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.state
+}
+
+func (m *memoryState) saveCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.saves
+}
+
+// atPresent moves the fake clock of a synctest bubble to the present. It
+// starts in 2000, which the code does not trust.
+func atPresent() {
+	time.Sleep(time.Until(time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)))
 }
 
 // fakeEnvoy answers like a gateway with one inverter channel, for the tokens

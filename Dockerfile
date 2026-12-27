@@ -47,10 +47,6 @@ COPY --from=build-env --chown=100:102 --chmod=700 /state /var/lib/meterlogger
 
 USER minion
 
-# A volume, so that the state is writable with a read-only root filesystem and
-# a new volume takes over the owner of the directory.
-VOLUME /var/lib/meterlogger
-
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD ["/meterlogger", "healthcheck"]
 

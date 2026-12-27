@@ -8,8 +8,13 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// The share of a token's lifetime that is left when a new one is requested.
-const refreshLifetimeDivisor = 10
+// A new token is requested 30 days before the old one expires, so that there
+// is time to repair a login that fails. A token that lives shorter than 120
+// days is replaced in the last quarter of its lifetime.
+const (
+	maxRefreshWindow       = 30 * 24 * time.Hour
+	refreshLifetimeDivisor = 4
+)
 
 // gatewayToken is the JWT the Envoy accepts as a bearer token. The zero value
 // means there is none. A zero expiresAt means it never expires.
@@ -50,8 +55,8 @@ func (t gatewayToken) expired(now time.Time) bool {
 	return !t.expiresAt.IsZero() && !now.Before(t.expiresAt)
 }
 
-// refreshDue is true in the last tenth of the lifetime. A token with an
-// unknown lifetime is used until it expires.
+// refreshDue is true in the refresh window. A token with an unknown lifetime
+// is used until it expires.
 func (t gatewayToken) refreshDue(now time.Time) bool {
 	return !t.expiresAt.IsZero() && !now.Before(t.expiresAt.Add(-t.refreshWindow()))
 }
@@ -60,7 +65,7 @@ func (t gatewayToken) refreshWindow() time.Duration {
 	if t.issuedAt.IsZero() || !t.issuedAt.Before(t.expiresAt) {
 		return 0
 	}
-	return t.expiresAt.Sub(t.issuedAt) / refreshLifetimeDivisor
+	return min(t.expiresAt.Sub(t.issuedAt)/refreshLifetimeDivisor, maxRefreshWindow)
 }
 
 func (t gatewayToken) validUntil() string {

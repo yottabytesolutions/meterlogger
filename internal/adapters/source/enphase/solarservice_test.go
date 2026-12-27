@@ -62,13 +62,10 @@ func loginsWithin(period, pollInterval time.Duration) int {
 // The block that Enphase puts on an address lasts for days. The process must
 // neither terminate, since the restart would log in again, nor keep logging in.
 func TestSolarService_BlockedLoginNeitherTerminatesNorKeepsLoggingIn(t *testing.T) {
-	const (
-		pollInterval = time.Minute
-		outage       = 72 * time.Hour
-		wantLogins   = 13
-	)
+	const pollInterval = time.Minute
 	terminated := catchTermination(t)
 	synctest.Test(t, func(t *testing.T) {
+		atPresent()
 		cloud := blockedCloud()
 		tokens := openTestTokens(t, cloud, tokenFilePath(t))
 		reader := testReader(tokens, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
@@ -79,14 +76,18 @@ func TestSolarService_BlockedLoginNeitherTerminatesNorKeepsLoggingIn(t *testing.
 		ctx, cancel := context.WithCancel(t.Context())
 		go svc.Start(ctx)
 
-		time.Sleep(outage + time.Second)
+		// Logins after 0, 6, 18, 42 and 66 hours.
+		for day, wantLogins := range []int{3, 4, 5} {
+			time.Sleep(24 * time.Hour)
+			synctest.Wait()
+			if got := cloud.loginCount(); got != wantLogins {
+				t.Errorf("logins after day %d = %d, want %d", day+1, got, wantLogins)
+			}
+		}
 		cancel()
 		synctest.Wait()
 
 		assertStillRunning(t, terminated)
-		if got := cloud.loginCount(); got != wantLogins || got != loginsWithin(outage, pollInterval) {
-			t.Errorf("logins in %s = %d, want %d", outage, got, wantLogins)
-		}
 		if repo.stored != 0 {
 			t.Errorf("stored %d readings without a token", repo.stored)
 		}
@@ -120,6 +121,7 @@ func TestSolarService_RejectedTokenBacksOff(t *testing.T) {
 	)
 	terminated := catchTermination(t)
 	synctest.Test(t, func(t *testing.T) {
+		atPresent()
 		cloud := owningCloud(t)
 		tokens := openTestTokens(t, cloud, tokenFilePath(t))
 		reader := testReader(tokens, fakeEnvoy{accept: func(string) bool { return false }})
@@ -143,12 +145,10 @@ func TestSolarService_Transient401WhileLoginsAreBlocked(t *testing.T) {
 	)
 	terminated := catchTermination(t)
 	synctest.Test(t, func(t *testing.T) {
+		atPresent()
 		cloud, path := blockedCloud(), tokenFilePath(t)
 		token := yearToken(t)
-		valid := tokenState{Serial: testSerial, Token: token, Obtained: time.Now()}
-		if err := (stateFile{path: path}).Save(valid); err != nil {
-			t.Fatal(err)
-		}
+		storeState(t, path, tokenState{Serial: testSerial, Token: token, Obtained: time.Now()})
 		hiccup := time.Now().Add(3 * time.Hour)
 		reader := testReader(openTestTokens(t, cloud, path), fakeEnvoy{accept: func(got string) bool {
 			return got == token && !time.Now().Equal(hiccup)
@@ -174,6 +174,7 @@ func TestSolarService_AcceptThenRejectLoopBacksOff(t *testing.T) {
 	)
 	terminated := catchTermination(t)
 	synctest.Test(t, func(t *testing.T) {
+		atPresent()
 		cloud := owningCloud(t)
 		firstSeen := map[string]time.Time{}
 		reader := testReader(openTestTokens(t, cloud, tokenFilePath(t)), fakeEnvoy{accept: func(token string) bool {
@@ -189,5 +190,88 @@ func TestSolarService_AcceptThenRejectLoopBacksOff(t *testing.T) {
 		if got := cloud.loginCount(); got != wantLogins || stored != wantLogins {
 			t.Errorf("logins in a day = %d, readings = %d, want %d of each", got, stored, wantLogins)
 		}
+	})
+}
+
+// A token is replaced in its refresh window. On a healthy system
+// that login must never wait, however short the token lives: installer tokens
+// last about 12 hours.
+func TestSolarService_HealthyRefreshesNeverWait(t *testing.T) {
+	const (
+		pollInterval = 5 * time.Minute
+		period       = 30 * 24 * time.Hour
+		polls        = int(period / pollInterval)
+	)
+	tests := []struct {
+		lifetime   time.Duration
+		wantLogins int
+	}{
+		{6 * time.Hour, 160},
+		{12 * time.Hour, 80},
+		{24 * time.Hour, 40},
+		{180 * 24 * time.Hour, 1},
+		{365 * 24 * time.Hour, 1},
+	}
+	terminated := catchTermination(t)
+	for _, tt := range tests {
+		t.Run(tt.lifetime.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				atPresent()
+				cloud := &fakeCloud{
+					issue: func() string { return signedToken(t, time.Now(), time.Now().Add(tt.lifetime)) },
+				}
+				store := &memoryState{}
+				tokens := openStoredTokens(t, cloud, store, testLogger())
+				reader := testReader(tokens, fakeEnvoy{accept: func(token string) bool {
+					return token == store.stored().Token
+				}})
+
+				stored := runFor(t, reader, pollInterval, period)
+
+				assertStillRunning(t, terminated)
+				if stored != polls {
+					t.Errorf("stored %d readings in %d polls, want one per poll", stored, polls)
+				}
+				if got := cloud.loginCount(); got != tt.wantLogins || store.stored().Login.Failures > 1 {
+					t.Errorf("logins = %d, count = %d, want %d logins that each start a new count",
+						got, store.stored().Login.Failures, tt.wantLogins)
+				}
+			})
+		})
+	}
+}
+
+// The refresh of an owner token starts 30 days before it expires. While
+// Enphase blocks the login for all of that time, the gateway still takes the
+// old token: every poll must deliver, and the logins must follow the budget.
+func TestSolarService_BlockedRefreshKeepsDeliveringUntilTheExpiry(t *testing.T) {
+	const (
+		pollInterval = 5 * time.Minute
+		lifetime     = 180 * 24 * time.Hour
+		period       = maxRefreshWindow - pollInterval
+		polls        = int(period / pollInterval)
+		wantLogins   = 32
+	)
+	terminated := catchTermination(t)
+	synctest.Test(t, func(t *testing.T) {
+		atPresent()
+		issued := time.Now().Add(maxRefreshWindow - lifetime)
+		token := signedToken(t, issued, issued.Add(lifetime))
+		store := &memoryState{state: tokenState{
+			Serial: testSerial, Token: token, Obtained: issued,
+			Login: loginBudget{Failures: 1, LastAttempt: issued, NextLoginAfter: issued.Add(time.Minute)},
+		}}
+		cloud := blockedCloud()
+		tokens := openStoredTokens(t, cloud, store, testLogger())
+		reader := testReader(tokens, fakeEnvoy{accept: func(got string) bool { return got == token }})
+
+		stored := runFor(t, reader, pollInterval, period)
+
+		assertStillRunning(t, terminated)
+		if stored != polls {
+			t.Errorf("stored %d readings in %d polls, want one per poll until the expiry", stored, polls)
+		}
+		// After 0, 6 and 18 hours, then every 24 hours.
+		assertLogins(t, cloud, wantLogins)
 	})
 }

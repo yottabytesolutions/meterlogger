@@ -164,7 +164,7 @@ func TestCloudLogin_DoesNotFollowRedirects(t *testing.T) {
 				LoginConfig{User: testUser, Password: testPassword, Serial: testSerial},
 				testLogger(),
 			)
-			login.loginURL, login.tokenURL = server.URL+"/login", server.URL+"/tokens"
+			login.loginURL, login.tokenURL = server.URL+"/login", server.URL+testTokensPath
 
 			_, err := login.token(t.Context())
 
@@ -180,7 +180,7 @@ func TestCloudLogin_DoesNotFollowRedirects(t *testing.T) {
 }
 
 func TestNeverConnected(t *testing.T) {
-	dial := &net.OpError{Op: dialOperation, Net: "tcp", Err: os.ErrDeadlineExceeded}
+	dial := &net.OpError{Op: dialOperation, Err: os.ErrDeadlineExceeded}
 	dns := &net.DNSError{Err: "no such host", Name: "enlighten.enphaseenergy.com", IsNotFound: true}
 	tests := []struct {
 		name string
@@ -210,7 +210,7 @@ func TestNeverConnected(t *testing.T) {
 	}
 }
 
-func TestCloudLogin_RefusedConnectionNeverConnected(t *testing.T) {
+func TestCloudLogin_RefusedConnectionIsUnsent(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	login := newCloudLogin(LoginConfig{}, testLogger())
 	login.loginURL = server.URL
@@ -218,7 +218,36 @@ func TestCloudLogin_RefusedConnectionNeverConnected(t *testing.T) {
 
 	_, err := login.token(t.Context())
 
-	if !neverConnected(err) {
-		t.Errorf("token() error = %v, want it recognised as never connected", err)
+	if _, unsent := errors.AsType[*unsentLoginError](err); !unsent || !neverConnected(err) {
+		t.Errorf("token() error = %v, want it recognised as not sent", err)
+	}
+}
+
+// Only the first request can be "not sent": after it, Enlighten has counted
+// the login.
+func TestCloudLogin_OnlyTheFirstRequestCanBeUnsent(t *testing.T) {
+	dial := &net.OpError{Op: dialOperation, Err: errors.New("connection refused")}
+	tests := []struct {
+		name       string
+		path       string
+		wantUnsent bool
+		wantLogins int
+	}{
+		{"no connection for the login", "/login/login.json", true, 0},
+		{"no connection for the token request", testTokensPath, false, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cloud := &fakeCloud{dialErr: dial, dialErrPath: tt.path}
+
+			_, err := cloud.login(testLogger()).token(t.Context())
+
+			if _, unsent := errors.AsType[*unsentLoginError](err); unsent != tt.wantUnsent || !errors.Is(err, dial) {
+				t.Errorf("token() error = %v, want unsent = %t", err, tt.wantUnsent)
+			}
+			if got := cloud.loginCount(); got != tt.wantLogins {
+				t.Errorf("logins = %d, want %d", got, tt.wantLogins)
+			}
+		})
 	}
 }

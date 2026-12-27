@@ -11,46 +11,48 @@ import (
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
-//nolint:gosec // G101: names configuration keys, holds no credential
-const tokenFileAdvice = "set Enphase.TokenFile to a file in a writable directory, or set Enphase.Token"
+var errClockWrong = errors.New("the system clock is before 2026; set the clock, no enphase login until then")
 
 // LoginTokens supplies the gateway token of an Enlighten account. It is the
 // only place that decides when a login happens: a stored token is used until
 // the gateway rejects it or it nears its expiry, and logins are spaced by the
-// login budget. Only a successful login replaces a token. Every failure wraps
-// domain.ErrDeviceUnavailable: a login that fails now can work later, and a
-// restart would only log in again.
+// login budget. Only a successful login replaces a token.
+//
+// The token file holds all state. Every call reads it, so nothing here can go
+// stale. Every failure wraps domain.ErrDeviceUnavailable: a login that fails
+// now can work later, and a restart would only log in again.
 type LoginTokens struct {
 	login  cloudLogin
-	store  stateStore
+	store  tokenStore
 	logger *slog.Logger
 
-	mu          sync.Mutex
-	state       tokenState
+	mu sync.Mutex
+	// The token of the state that was read last. It is handed out when the
+	// file cannot be read.
 	token       gatewayToken
 	lastFailure error
 }
 
+// decision gives the next state for a stored one that was checked against now.
+type decision func(ctx context.Context, now time.Time, state tokenState, checkpoint func(tokenState) error) (
+	tokenState, error,
+)
+
 // OpenLoginTokens reads the token file and writes it back, so that a file
 // that cannot be saved stops the start. It does not contact Enphase.
-func OpenLoginTokens(cfg LoginConfig, logger *slog.Logger) (*LoginTokens, error) {
+func OpenLoginTokens(ctx context.Context, cfg LoginConfig, logger *slog.Logger) (*LoginTokens, error) {
 	if cfg.TokenFile == "" {
-		return nil, errors.New("no token file: " + tokenFileAdvice)
+		return nil, tokenFileError(errors.New("no token file is configured"))
 	}
-	return openLoginTokens(newCloudLogin(cfg, logger), stateFile{path: cfg.TokenFile}, logger)
+	return openLoginTokens(ctx, newCloudLogin(cfg, logger), stateFile{path: cfg.TokenFile}, logger)
 }
 
-func openLoginTokens(login cloudLogin, store stateStore, logger *slog.Logger) (*LoginTokens, error) {
-	tokens := &LoginTokens{login: login, store: store, logger: logger}
-	stored, err := tokens.stored(time.Now())
-	if err != nil {
+func openLoginTokens(
+	ctx context.Context, login cloudLogin, storage stateStorage, logger *slog.Logger,
+) (*LoginTokens, error) {
+	tokens := &LoginTokens{login: login, store: tokenStore{storage}, logger: logger}
+	if err := tokens.store.Check(ctx); err != nil {
 		return nil, err
-	}
-	if err = tokens.use(stored); err != nil {
-		return nil, err
-	}
-	if err = store.Save(stored); err != nil {
-		return nil, fmt.Errorf("%w; %s", err, tokenFileAdvice)
 	}
 	return tokens, nil
 }
@@ -62,111 +64,108 @@ func (s *LoginTokens) Token(ctx context.Context) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := time.Now()
-	if !s.loginWanted(now) {
+	now, err := s.update(ctx, s.withToken)
+	if errors.Is(err, errTokenFile) {
+		s.logger.ErrorContext(ctx, "enphase token file unusable; no login is attempted", slog.Any("error", err))
+	}
+	if s.token.usable(now) {
 		return s.token.raw, nil
 	}
-	if err := s.logIn(ctx, now); err != nil && !s.token.usable(now) {
-		return "", err
-	}
-	return s.token.raw, nil
+	return "", fmt.Errorf("%w: no enphase token: %w", domain.ErrDeviceUnavailable, err)
 }
 
 // Rejected marks the token, unless a newer one has replaced it already. The
 // token stays in use until a login brings a new one: the gateway may accept
 // it again.
 func (s *LoginTokens) Rejected(ctx context.Context, token string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if token == "" || token != s.token.raw || s.state.Rejected {
-		return
-	}
-	s.logger.WarnContext(ctx, "the gateway rejected the enphase token; a new one is requested")
-	s.state.Rejected = true
-	s.save(ctx)
+	s.record(
+		ctx,
+		func(ctx context.Context, _ time.Time, state tokenState, _ func(tokenState) error) (tokenState, error) {
+			if token == "" || token != state.Token || state.Rejected {
+				return state, nil
+			}
+			s.logger.WarnContext(ctx, "the gateway rejected the enphase token; a new one is requested")
+			state.Rejected = true
+			return state, nil
+		},
+	)
 }
 
-// Accepted clears the rejection. It leaves the login count alone while a
-// refresh is due: the gateway then accepts the old token while the logins for
-// a new one fail, and those must keep backing off.
+// Accepted clears a rejection. For a token that was not rejected it is the
+// proof that the last login was good.
 func (s *LoginTokens) Accepted(ctx context.Context) {
+	s.record(
+		ctx,
+		func(_ context.Context, now time.Time, state tokenState, _ func(tokenState) error) (tokenState, error) {
+			if state.Rejected {
+				state.Rejected = false
+				return state, nil
+			}
+			return state.proven(now, s.token), nil
+		},
+	)
+}
+
+func (s *LoginTokens) record(ctx context.Context, decide decision) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if _, err := s.update(ctx, decide); err != nil {
+		s.logger.ErrorContext(ctx, "enphase token state not updated", slog.Any("error", err))
+	}
+}
+
+// update runs decide on the stored state. While the clock cannot be trusted
+// the state is only read: a wait that is compared with a wrong clock, or
+// repaired by one, would be lost.
+func (s *LoginTokens) update(ctx context.Context, decide decision) (time.Time, error) {
 	now := time.Now()
-	accepted := s.state
-	accepted.Rejected = false
-	if !s.token.refreshDue(now) {
-		accepted.Login = accepted.Login.proven(now)
-	}
-	if accepted == s.state {
-		return
-	}
-	s.state = accepted
-	s.save(ctx)
+	return now, s.store.Update(ctx, func(stored tokenState, checkpoint func(tokenState) error) (tokenState, error) {
+		state := stored.forSerial(s.login.serial).sane(now)
+		token, err := state.gatewayToken()
+		if err != nil {
+			return stored, err
+		}
+		s.token = token
+		if !clockTrusted(now) {
+			return stored, errClockWrong
+		}
+		return decide(ctx, now, state, checkpoint)
+	})
 }
 
-func (s *LoginTokens) loginWanted(now time.Time) bool {
-	return s.state.Rejected || !s.token.usable(now) || s.token.refreshDue(now)
+func loginWanted(state tokenState, token gatewayToken, now time.Time) bool {
+	return state.Rejected || !token.usable(now) || token.refreshDue(now)
 }
 
-func (s *LoginTokens) logIn(ctx context.Context, now time.Time) error {
-	if err := s.adoptStored(now); err != nil {
-		return s.notAttempted(ctx, err)
+func (s *LoginTokens) withToken(
+	ctx context.Context, now time.Time, state tokenState, checkpoint func(tokenState) error,
+) (tokenState, error) {
+	if !loginWanted(state, s.token, now) {
+		return state, nil
 	}
-	if !s.loginWanted(now) {
-		return nil
+	state = state.proven(now, s.token)
+	if !state.Login.allows(now) {
+		return state, s.deferred(state.Login)
 	}
-	if !s.state.Login.allows(now) {
-		return s.deferred()
-	}
-	// The attempt is on disk before the request leaves, so a crash or a
+	// The attempt is on record before the request leaves, so a crash or a
 	// restart during the login cannot hide it.
-	before := s.state.Login
-	attempt := s.state
-	attempt.Login = before.spend(now)
-	if err := s.store.Save(attempt); err != nil {
-		return s.notAttempted(ctx, err)
+	before := state.Login
+	state.Login = before.spend(now)
+	if err := checkpoint(state); err != nil {
+		state.Login = before
+		return state, err
 	}
-	s.state = attempt
 
 	token, err := s.requestToken(ctx, now)
 	if err != nil {
-		return s.loginFailed(ctx, err, before, now)
+		state.Login = afterFailedLogin(err, before, state.Login, now)
+		return state, s.loginFailed(ctx, err, state.Login)
 	}
 	s.token, s.lastFailure = token, nil
-	s.state.Token, s.state.Obtained, s.state.Rejected = token.raw, now, false
-	s.save(ctx)
+	state.Token, state.Obtained, state.Rejected = token.raw, now, false
 	s.logger.InfoContext(ctx, "enphase token obtained", slog.String("validUntil", token.validUntil()))
-	return nil
-}
-
-// adoptStored takes over what another process, such as a probe, stored since
-// the last save.
-func (s *LoginTokens) adoptStored(now time.Time) error {
-	stored, err := s.stored(now)
-	if err != nil {
-		return err
-	}
-	return s.use(s.state.merged(stored))
-}
-
-func (s *LoginTokens) stored(now time.Time) (tokenState, error) {
-	stored, err := s.store.Load()
-	if err != nil {
-		return tokenState{}, err
-	}
-	return stored.forSerial(s.login.serial).sane(now), nil
-}
-
-func (s *LoginTokens) use(state tokenState) error {
-	token, err := state.gatewayToken()
-	if err != nil {
-		return err
-	}
-	s.state, s.token = state, token
-	return nil
+	return state, nil
 }
 
 func (s *LoginTokens) requestToken(ctx context.Context, now time.Time) (gatewayToken, error) {
@@ -184,50 +183,36 @@ func (s *LoginTokens) requestToken(ctx context.Context, now time.Time) (gatewayT
 	return token, nil
 }
 
-// notAttempted reports a login that was not sent because the attempt could
-// not be recorded. It is logged every time: a refresh that never happens
-// would otherwise show only when the token expires.
-func (s *LoginTokens) notAttempted(ctx context.Context, err error) error {
-	s.logger.ErrorContext(ctx, "enphase login not attempted: the token file is unusable", slog.Any("error", err))
-	return fmt.Errorf("%w: enphase login not attempted: %w", domain.ErrDeviceUnavailable, err)
-}
-
-func (s *LoginTokens) loginFailed(ctx context.Context, err error, before loginBudget, now time.Time) error {
-	s.state.Login = afterFailedLogin(err, before, s.state.Login, now)
-	s.lastFailure = err
-	s.save(ctx)
-	s.logger.WarnContext(ctx, "enphase login failed",
-		slog.Any("error", err),
-		slog.Int("attempts", s.state.Login.Failures),
-		slog.Time("nextAttempt", s.state.Login.NextLoginAfter),
-	)
-	return s.deferred()
-}
-
 // afterFailedLogin gives the budget after a login failed: before is the
 // budget without the attempt, spent the one with it.
 func afterFailedLogin(err error, before, spent loginBudget, now time.Time) loginBudget {
-	if neverConnected(err) {
-		return before.notBefore(now.Add(unreachedWait))
+	if _, unsent := errors.AsType[*unsentLoginError](err); unsent {
+		return before.unsent(now)
 	}
-	if answer, ok := errors.AsType[*loginError](err); ok {
-		return spent.notBefore(answer.retryAfter)
+	answer, answered := errors.AsType[*loginError](err)
+	if !answered {
+		return spent
 	}
-	return spent
+	if answer.blocked() {
+		spent = spent.blocked()
+	}
+	return spent.notBefore(answer.retryAfter)
 }
 
-func (s *LoginTokens) deferred() error {
-	next := s.state.Login.NextLoginAfter.UTC().Format(time.RFC3339)
+func (s *LoginTokens) loginFailed(ctx context.Context, err error, budget loginBudget) error {
+	s.lastFailure = err
+	s.logger.WarnContext(ctx, "enphase login failed",
+		slog.Any("error", err),
+		slog.Int("attempts", budget.Failures),
+		slog.Time("nextAttempt", budget.NextLoginAfter),
+	)
+	return s.deferred(budget)
+}
+
+func (s *LoginTokens) deferred(budget loginBudget) error {
+	next := budget.NextLoginAfter.UTC().Format(time.RFC3339)
 	if s.lastFailure == nil {
-		return fmt.Errorf("%w: next enphase login not before %s", domain.ErrDeviceUnavailable, next)
+		return fmt.Errorf("next enphase login not before %s", next)
 	}
-	return fmt.Errorf("%w: %w; next enphase login not before %s", domain.ErrDeviceUnavailable, s.lastFailure, next)
-}
-
-// save logs a failure instead of returning it: the state in memory stays
-// correct, and it is written again with the next change.
-func (s *LoginTokens) save(ctx context.Context) {
-	if err := s.store.Save(s.state); err != nil {
-		s.logger.ErrorContext(ctx, "failed to save the enphase token file", slog.Any("error", err))
-	}
+	return fmt.Errorf("%w; next enphase login not before %s", s.lastFailure, next)
 }

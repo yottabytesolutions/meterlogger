@@ -362,11 +362,11 @@ func swapSolarCfg(t *testing.T) {
 func TestNewSolarReader_CoversEverySource(t *testing.T) {
 	swapSolarCfg(t)
 	for _, source := range (config.Config{}).SolarSources() {
-		if readers, err := newSolarReaders(source.Name, testLogger()); err != nil || readers.live == nil {
+		if readers, err := newSolarReaders(t.Context(), source.Name, testLogger()); err != nil || readers.live == nil {
 			t.Errorf("%s: readers = %+v, error = %v", source.Name, readers, err)
 		}
 	}
-	if _, err := newSolarReaders("unknown", testLogger()); err == nil {
+	if _, err := newSolarReaders(t.Context(), "unknown", testLogger()); err == nil {
 		t.Error("unknown gateway: want an error")
 	}
 }
@@ -374,7 +374,7 @@ func TestNewSolarReader_CoversEverySource(t *testing.T) {
 func TestNewSolarReaders_HistoryOnlyWhereTheGatewayHasOne(t *testing.T) {
 	swapSolarCfg(t)
 	for gateway, want := range map[string]bool{config.SolarEnphase: false, config.SolarAPsystems: true} {
-		readers, err := newSolarReaders(gateway, testLogger())
+		readers, err := newSolarReaders(t.Context(), gateway, testLogger())
 		if err != nil || (readers.history != nil) != want {
 			t.Errorf("%s: history reader = %v, error = %v, want a history reader: %t",
 				gateway, readers.history, err, want)

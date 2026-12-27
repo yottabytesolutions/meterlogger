@@ -133,6 +133,6 @@ make clean # removes out/
 
 The Docker image is a two-stage scratch build. It contains only `/meterlogger`, plus
 `/etc/passwd`, `/etc/group`, `/etc/ssl/certs/ca-certificates.crt`, and the empty state directory
-`/var/lib/meterlogger` (a volume, owned by the image user, uid 100 and gid 102). Timezone data is
+`/var/lib/meterlogger` (owned by the image user, uid 100 and gid 102). Timezone data is
 embedded in the binary via the `time/tzdata` import. The `HEALTHCHECK` instruction runs
 `meterlogger healthcheck`, which probes `/readyz`.

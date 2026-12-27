@@ -221,12 +221,14 @@ With `Enphase.User` and `Enphase.Password`, MeterLogger keeps the token in
 `/var/lib/meterlogger/enphase-token.json`. See [configuration.md](./configuration.md#solar-enphase).
 
 The image runs as user `minion`, uid 100, in group `apps`, gid 102. It contains
-`/var/lib/meterlogger`, owned by that user, and declares it as a volume. The directory is therefore
-writable without a volume, with a new named volume and with `--read-only`.
+`/var/lib/meterlogger`, owned by that user. A new named volume mounted there takes over that owner.
 
-- Mount a named volume, as `solar-state` in the example.
-  Without one, the state is lost when the container is removed, and the new container logs in again.
-- A host directory must be owned by 100:102: `sudo chown 100:102 state`.
+- Mount a named volume, as `solar-state` in the example. Without a mount the file lives in the
+  container layer. That survives restarts, not the re-creation of the container, so every upgrade
+  costs one login.
+- With `read_only: true` a volume at that path is required. MeterLogger does not start without it.
+- A host directory must be owned by 100:102: `sudo chown 100:102 state`. Do not override the user
+  of the container.
 - Mount the directory, not the file. The file is replaced by a rename, which fails on a file mount.
 - Run `meterlogger probe --source solar` as the same user and with the same volume. A token file
   created by root is unreadable for the service.
@@ -359,13 +361,13 @@ sudo systemctl edit meterlogger@heat
 
 The unit grants the `dialout` group for serial devices and applies standard
 hardening. `StateDirectory=meterlogger` makes `/var/lib/meterlogger` writable
-for the service; the Enphase token file lives there.
+for the service; the Enphase token file lives there. The service restarts
+itself on failure; that is the designed recovery path for lost sink connections.
 
 **Breaking change:** a unit installed from an earlier release lacks
 `StateDirectory=meterlogger`. Copy the unit again, or the solar instance does
 not start. Run a probe as the service user:
-`sudo -u meterlogger meterlogger probe --source solar --config /etc/meterlogger/config.yaml`. The service restarts itself on failure; that is the designed
-recovery path for lost sink connections.
+`sudo -u meterlogger meterlogger probe --source solar --config /etc/meterlogger/config.yaml`.
 
 ## Sink containers
 
