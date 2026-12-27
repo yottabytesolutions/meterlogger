@@ -118,6 +118,7 @@ QuestDB:
   Enabled: true
   Host: questdb              # hostname or IP
   Port: 9009                 # ILP (InfluxDB line protocol) TCP port
+  HTTPPort: 9000             # HTTP API, only used by the solar backfill
   User: admin
   Password: quest
   MaxBufferBytes: 4194304    # hold up to 4 MiB of rows in memory while QuestDB
@@ -291,6 +292,7 @@ APsystems:
   Measurement: solar
   ECUURL: http://192.168.1.50
   ScrapeInterval: 1m # the ECU refreshes every 5 minutes; unchanged rows are skipped
+  Backfill: false # copy the history the ECU remembers to QuestDB
 
 # ── Ventilation (DucoBox HTTP API) ─────────────────────────
 Ventilation:
@@ -582,6 +584,18 @@ An alternative to Enphase for the `solar` source. Enabling both is a configurati
 | `APsystems.ECUURL`         | string   |         | Base URL of the ECU, e.g. `http://10.0.0.5` |
 | `APsystems.ScrapeInterval` | duration | `1m`    | The ECU itself refreshes every 5 minutes    |
 | `APsystems.Measurement`    | string   | `solar` | Table name in all enabled sinks             |
+| `APsystems.Backfill`       | bool     | `false` | Copy the history of the ECU to QuestDB      |
+
+With `Backfill` on, every day the ECU remembers and QuestDB lacks is copied at startup and every
+night at 01:00. The live readings continue meanwhile. The first run reads one day at a time and can
+take hours; it continues where it stopped after a restart. It writes two tables:
+
+- `<Measurement>_power`: the system power every 5 minutes.
+- `<Measurement>_energy_daily`: the production per day. `ProductionWattHours` is empty for a day
+  without any data, and `SampleCount` is the number of power samples of that day.
+
+The power samples have gaps when the ECU could not reach the inverters, while the daily production
+includes that energy. Use the daily table for energy. The ECU has no history per inverter.
 
 ### Ventilation (DucoBox)
 
@@ -604,6 +618,7 @@ An alternative to Enphase for the `solar` source. Enabling both is a configurati
 | `QuestDB.Enabled`        | bool   | `false`   | Must be set explicitly                                 |
 | `QuestDB.Host`           | string |           | Hostname or IP                                         |
 | `QuestDB.Port`           | int    | 9009      | ILP TCP port                                           |
+| `QuestDB.HTTPPort`       | int    | 9000      | HTTP API port, only used by the solar backfill         |
 | `QuestDB.User`           | string |           |                                                        |
 | `QuestDB.Password`       | string |           |                                                        |
 | `QuestDB.MaxBufferBytes` | int    | `4194304` | Write buffer held during an outage; `0` disables it    |

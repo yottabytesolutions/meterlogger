@@ -53,6 +53,10 @@ func Validate(cfg Config, sourceFilter string) []string {
 		))
 	}
 
+	if solar := cfg.SolarSource(); solar.Enabled && solar.Backfill && !cfg.QuestDB.Enabled {
+		errs = append(errs, "solar backfill enabled but only the QuestDB sink can store history")
+	}
+
 	errs = append(errs, sinkFieldErrors(cfg)...)
 	errs = append(errs, sourceFieldErrors(cfg)...)
 

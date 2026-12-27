@@ -95,7 +95,8 @@ func setSourceDefaults() {
 }
 
 func setSinkDefaults() {
-	viper.SetDefault("QuestDB.Port", 9009) //nolint:mnd // documented default ILP port
+	viper.SetDefault("QuestDB.Port", 9009)     //nolint:mnd // documented default ILP port
+	viper.SetDefault("QuestDB.HTTPPort", 9000) //nolint:mnd // documented default HTTP API port
 	viper.SetDefault("QuestDB.MaxBufferBytes", DefaultQuestDBMaxBufferBytes)
 
 	viper.SetDefault("Postgres.Port", 5432) //nolint:mnd // documented default PostgreSQL port

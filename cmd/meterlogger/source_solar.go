@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync"
 
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/clickhouse"
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/mqtt"
@@ -61,6 +62,15 @@ func newSolarReader(gateway string, l *slog.Logger) (domain.SolarReader, error) 
 	return nil, fmt.Errorf("no reader for solar gateway %q", gateway)
 }
 
+func newSolarHistoryStore(ctx context.Context, l *slog.Logger, measurement string) *qdb.SolarHistoryStore {
+	store, err := qdb.NewSolarHistoryStore(ctx, cfg.QuestDB.Host, cfg.QuestDB.HTTPPort, measurement)
+	if err != nil {
+		l.ErrorContext(ctx, "questdb history store init failed", slog.Any("error", err))
+		osExit(1)
+	}
+	return store
+}
+
 func runSolarMeter(
 	ctx context.Context, l *slog.Logger,
 	healthSrv *healthserver.Server,
@@ -84,6 +94,15 @@ func runSolarMeter(
 	if err != nil {
 		l.ErrorContext(ctx, "failed to create solar reader", slog.Any("error", err))
 		os.Exit(1)
+	}
+
+	var backfill sync.WaitGroup
+	defer backfill.Wait()
+	if history, ok := reader.(domain.SolarHistoryReader); ok && source.Backfill {
+		store := newSolarHistoryStore(ctx, l, source.Measurement)
+		backfill.Go(func() {
+			startService(ctx, l, "Solar Backfill", service.NewSolarBackfillService(history, store, l))
+		})
 	}
 
 	startService(

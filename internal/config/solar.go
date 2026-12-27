@@ -20,6 +20,7 @@ type SolarSource struct {
 	Enabled        bool
 	Measurement    string
 	ScrapeInterval time.Duration
+	Backfill       bool
 	Problems       []string
 }
 
@@ -64,6 +65,7 @@ func (c APsystemsConfig) solarSource() SolarSource {
 		Enabled:        c.Enabled,
 		Measurement:    c.Measurement,
 		ScrapeInterval: c.ScrapeInterval,
+		Backfill:       c.Backfill,
 		Problems: problems(
 			check{c.ECUURL == "", "ECUURL is empty"},
 			check{c.Measurement == "", "Measurement is empty"},
