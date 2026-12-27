@@ -612,8 +612,10 @@ again. What happens to a day that cannot be copied depends on the cause:
 - The ECU returned unusable data for the day, for example duplicate sample times or samples outside
   the day. This is a failed attempt. The day is tried at most once per calendar day, and not anymore
   after 7 failed attempts. Truncate `<Measurement>_backfill_failures` to try those days again.
-- The ECU did not answer. The day is left for a retry 10 minutes later. Five unanswered days in a
-  row end the run until that retry.
+- The ECU did not answer for the day, or not with JSON. The day is read again in the same run. If that
+  fails too while the ECU still answers for another day, it is a failed attempt as well.
+- The ECU does not answer for any day. Nothing counts as a failed attempt, and the next run starts 10
+  minutes later.
 - Any other error, for example a 404 on a history page or a failing QuestDB, ends the run until
   the next night at 01:00.
 

@@ -429,7 +429,7 @@ backfill itself.
 |---------------------|-----------|-----------------------|
 | `EnvoySerialNumber` | Symbol    | ECU ID                |
 | `Day`               | Timestamp | The day that failed   |
-| `Reason`            | Varchar   | Why it was unusable   |
+| `Reason`            | Varchar   | Why it failed         |
 | `timestamp`         | Timestamp | Time of the attempt   |
 
 ### solar_inverters (configurable base name + `_inverters`)

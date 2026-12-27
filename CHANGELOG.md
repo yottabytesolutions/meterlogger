@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- `APsystems.Backfill` no longer reads a day every 10 minutes forever if the ECU never gives a
+  readable answer for it, and such days no longer block older ones. The day is given up after 7
+  failed attempts, like a day with unusable data. An outage of the ECU still counts against no day.
+
 ## [1.8.0] - 2026-12-27
 
 ### Added
