@@ -35,7 +35,7 @@ type GridLoggingService struct {
 	logger         *slog.Logger
 	metrics        *metrics.Metrics
 	dataFlowLogged bool
-	lastCapture    map[int]time.Time
+	stored         storedReadings
 	skipLogged     map[int]bool
 }
 
@@ -51,7 +51,7 @@ func NewGridLoggingService(
 		flushInterval: flushInterval,
 		logger:        logger,
 		metrics:       metrics.NewNoop(),
-		lastCapture:   make(map[int]time.Time),
+		stored:        storedReadings{},
 		skipLogged:    make(map[int]bool),
 	}
 }
@@ -181,7 +181,7 @@ func (s *GridLoggingService) handleStore(
 	return false
 }
 
-// storeMBusReadings stores the deduplicated M-Bus subdevice captures carried
+// storeMBusReadings stores the new M-Bus subdevice captures carried
 // by one telegram and returns the number of failed stores. Routing is by
 // device type: gas, water and thermal go to their repositories; everything
 // else is skipped with one log line per channel.
@@ -236,10 +236,9 @@ func (s *GridLoggingService) logSkippedOnce(ctx context.Context, dev domain.MBus
 	)
 }
 
-// storeSubdeviceReading stores one M-Bus subdevice capture with the shared
-// per-channel dedup. CapturedAt is the deduplication key; a failed store
-// leaves the key unset so the next telegram retries. Returns the number of
-// failed stores (0 or 1).
+// storeSubdeviceReading stores one M-Bus subdevice capture, unless it already
+// did. The next telegram retries a failed store. Returns the number of failed
+// stores (0 or 1).
 func (s *GridLoggingService) storeSubdeviceReading(
 	ctx context.Context, kind, wantUnit string, dev domain.MBusDeviceReading,
 	store func(context.Context) error,
@@ -251,7 +250,7 @@ func (s *GridLoggingService) storeSubdeviceReading(
 		)
 		return 0
 	}
-	if last, seen := s.lastCapture[dev.Channel]; seen && last.Equal(dev.CapturedAt) {
+	if s.stored.contains(dev.SerialNo, dev.CapturedAt) {
 		return 0
 	}
 	if err := withStoreTimeout(ctx, store); err != nil {
@@ -263,7 +262,7 @@ func (s *GridLoggingService) storeSubdeviceReading(
 		return 1
 	}
 	s.metrics.WritesTotal.WithLabelValues("multisink", kind).Inc()
-	s.lastCapture[dev.Channel] = dev.CapturedAt
+	s.stored[dev.SerialNo] = dev.CapturedAt
 	return 0
 }
 

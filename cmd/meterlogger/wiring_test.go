@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -102,7 +103,7 @@ func sqlmockSinkDB(t *testing.T, dialect sqlsink.Dialect, component string) *sql
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery("SELECT COALESCE").
 		WithArgs(component).
-		WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(1))
+		WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(1000))
 	return sqlsink.NewDBFromSQL(dialect, raw, testLogger())
 }
 
@@ -348,5 +349,63 @@ func TestValidateConfig_ExitsOnInvalid(t *testing.T) {
 		if strings.Contains(e, "—") {
 			t.Errorf("validation message contains em-dash: %q", e)
 		}
+	}
+}
+
+func TestNewSolarReader_CoversEverySource(t *testing.T) {
+	for _, source := range (config.Config{}).SolarSources() {
+		if readers, err := newSolarReaders(source.Name, testLogger()); err != nil || readers.live == nil {
+			t.Errorf("%s: readers = %+v, error = %v", source.Name, readers, err)
+		}
+	}
+	if _, err := newSolarReaders("unknown", testLogger()); err == nil {
+		t.Error("unknown gateway: want an error")
+	}
+}
+
+func TestNewSolarReaders_HistoryOnlyWhereTheGatewayHasOne(t *testing.T) {
+	for gateway, want := range map[string]bool{config.SolarEnphase: false, config.SolarAPsystems: true} {
+		readers, err := newSolarReaders(gateway, testLogger())
+		if err != nil || (readers.history != nil) != want {
+			t.Errorf("%s: history reader = %v, error = %v, want a history reader: %t",
+				gateway, readers.history, err, want)
+		}
+	}
+}
+
+func TestQuestDBTableKeys_CoversTheSourcesOfThisProcess(t *testing.T) {
+	const gasTable = "gasmeter"
+	origCfg, origFilter := cfg, sourceFilter
+	t.Cleanup(func() { cfg, sourceFilter = origCfg, origFilter })
+	cfg = config.Config{
+		Heat: config.HeatConfig{Enabled: true, Measurement: "heat"},
+		Grid: config.GridConfig{
+			Enabled: true, Measurement: "grid",
+			Gas:   config.GasConfig{Enabled: true, Measurement: gasTable},
+			Water: config.WaterConfig{Measurement: "water"},
+		},
+		APsystems:   config.APsystemsConfig{Enabled: true, Measurement: "solar"},
+		Ventilation: config.VentilationConfig{MeasurementBaseName: "duco"},
+	}
+	tests := []struct {
+		filter string
+		want   []string
+	}{
+		{"", []string{"heat", "grid", gasTable, "solar", "solar_inverters"}},
+		{config.SourceGrid, []string{"grid", gasTable}},
+		{config.SourceSolar, []string{"solar", "solar_inverters"}},
+		{config.SourceVentilation, []string{"duco_box_general", "duco_node", "duco_box_node", "duco_valve"}},
+	}
+	for _, tt := range tests {
+		t.Run("source "+tt.filter, func(t *testing.T) {
+			sourceFilter = tt.filter
+			var got []string
+			for _, key := range questDBTableKeys() {
+				got = append(got, key.Table)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("tables = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

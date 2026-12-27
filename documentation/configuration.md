@@ -76,7 +76,7 @@ A small HTTP server exposes Kubernetes-friendly endpoints:
 | Endpoint   | Purpose                                                                                                       |
 |------------|---------------------------------------------------------------------------------------------------------------|
 | `/healthz` | Liveness probe - 503 if any registered sink has been failing for `HTTPServer.LivenessFailureThreshold` (90s) |
-| `/readyz`  | Readiness probe - 503 if any registered sink is currently down                                                |
+| `/readyz`  | Readiness probe - 503 if any registered sink is currently down, or the solar gateway stays unavailable        |
 | `/metrics` | Prometheus metrics in text exposition format                                                                  |
 
 Port defaults to `8080`, configurable via `HTTPServer.Port`. The liveness threshold defaults to `90s`,
@@ -118,6 +118,7 @@ QuestDB:
   Enabled: true
   Host: questdb              # hostname or IP
   Port: 9009                 # ILP (InfluxDB line protocol) TCP port
+  HTTPPort: 9000             # HTTP API: deduplication keys and solar backfill
   User: admin
   Password: quest
   MaxBufferBytes: 4194304    # hold up to 4 MiB of rows in memory while QuestDB
@@ -282,6 +283,17 @@ Enphase:
   Serial: 122140012345         # Envoy gateway serial number
   ScrapeInterval: 5m
 
+# ── Solar (APsystems ECU web interface) ────────────────────
+# Alternative to Enphase, enable only one of the two. No login is needed. The
+# ECU interface language must be English. One inverter row is written per
+# channel (panel), with the serial number suffixed -A, -B, and so on.
+APsystems:
+  Enabled: false
+  Measurement: solar
+  ECUURL: http://ecu.example.lan
+  ScrapeInterval: 1m # the ECU refreshes every 5 minutes; unchanged rows are skipped
+  Backfill: false # copy the history the ECU remembers to QuestDB
+
 # ── Ventilation (DucoBox HTTP API) ─────────────────────────
 Ventilation:
   Enabled: false               # disable if no DucoBox is present
@@ -388,6 +400,10 @@ HTTPSERVER_PORT=8080
 ---
 
 ## Configuration fields per source
+
+> **Breaking change:** measurement names, including `Ventilation.MeasurementBaseName`, become table
+> names. A name with a quote, backtick, backslash, semicolon, whitespace or control character is
+> rejected at startup.
 
 ### Heat
 
@@ -546,7 +562,7 @@ Grid:
     Measurement: thermal_meter
 ```
 
-Water and thermal readings are deduplicated on the meter-supplied capture time, exactly like gas.
+Water and thermal readings are stored once per meter-supplied capture time, exactly like gas.
 See [data-model.md](./data-model.md#water_meter-configurable-name) for the table layouts and
 [meter-types.md](./meter-types.md#m-bus-subdevices-gas-water-thermal) for the protocol details.
 
@@ -561,6 +577,48 @@ See [data-model.md](./data-model.md#water_meter-configurable-name) for the table
 | `Enphase.Serial`         | string   | Envoy gateway serial (printed on device) |
 | `Enphase.ScrapeInterval` | duration | 5m is a sensible default                 |
 | `Enphase.Measurement`    | string   | Table name in all enabled sinks          |
+
+> **Breaking change:** an enabled solar gateway is now validated at startup. `Enphase.EnvoyURL` must
+> be an http or https URL with a host, so a bare `192.168.1.50` is rejected. `Enphase.Measurement`
+> and a positive `Enphase.ScrapeInterval` are required. `Enphase.Backfill: true` is rejected, because
+> the Envoy has no history to copy.
+
+### Solar (APsystems)
+
+An alternative to Enphase for the `solar` source. Enabling both is a configuration error.
+
+| Key                        | Type     | Default | Notes                                       |
+|----------------------------|----------|---------|---------------------------------------------|
+| `APsystems.Enabled`        | bool     | `false` | Set `true` to activate                      |
+| `APsystems.ECUURL`         | string   |         | Base URL of the ECU, with `http://` or `https://` |
+| `APsystems.ScrapeInterval` | duration | `1m`    | The ECU itself refreshes every 5 minutes    |
+| `APsystems.Measurement`    | string   | `solar` | Table name in all enabled sinks             |
+| `APsystems.Backfill`       | bool     | `false` | Copy the history of the ECU to QuestDB      |
+
+An ECU that uses DHCP does not send a hostname. Reserve an address for it in the DHCP server, with a
+name if the server supports that, so `ECUURL` stays valid.
+
+With `Backfill` on, every day the ECU remembers and QuestDB lacks is copied at startup and every
+night at 01:00. The live readings continue meanwhile. The first run reads one day at a time and can
+take hours; it continues where it stopped after a restart. It uses the QuestDB HTTP API with
+`QuestDB.User` and `QuestDB.Password`, and writes `<Measurement>_power`,
+`<Measurement>_energy_daily` and `<Measurement>_backfill_failures`. See
+[data-model.md](./data-model.md#solar-history-tables-apsystems-backfill) for their columns. The first
+run creates the tables, so a QuestDB outage at startup does not stop the live readings.
+
+Gaps are not fetched forever. A day for which the ECU has no data is stored as such and never read
+again. What happens to a day that cannot be copied depends on the cause:
+
+- The ECU returned unusable data for the day, for example duplicate sample times or samples outside
+  the day. This is a failed attempt. The day is tried at most once per calendar day, and not anymore
+  after 7 failed attempts. Truncate `<Measurement>_backfill_failures` to try those days again.
+- The ECU did not answer. The day is left for a retry 10 minutes later. Five unanswered days in a
+  row end the run until that retry.
+- Any other error, for example a 404 on a history page or a failing QuestDB, ends the run until
+  the next night at 01:00.
+
+The power samples have gaps when the ECU could not reach the inverters, while the daily production
+includes that energy. Use the daily table for energy. The ECU has no history per inverter.
 
 ### Ventilation (DucoBox)
 
@@ -583,6 +641,7 @@ See [data-model.md](./data-model.md#water_meter-configurable-name) for the table
 | `QuestDB.Enabled`        | bool   | `false`   | Must be set explicitly                                 |
 | `QuestDB.Host`           | string |           | Hostname or IP                                         |
 | `QuestDB.Port`           | int    | 9009      | ILP TCP port                                           |
+| `QuestDB.HTTPPort`       | int    | 9000      | HTTP API port: deduplication keys and solar backfill   |
 | `QuestDB.User`           | string |           |                                                        |
 | `QuestDB.Password`       | string |           |                                                        |
 | `QuestDB.MaxBufferBytes` | int    | `4194304` | Write buffer held during an outage; `0` disables it    |

@@ -11,8 +11,6 @@ import (
 	"net/url"
 	"strconv"
 
-	_ "github.com/taosdata/driver-go/v3/taosRestful" // TDEngine REST driver
-
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/sqlsink"
 )
 
@@ -37,7 +35,7 @@ type HeatStore = sqlsink.HeatStore
 // GridStore implements domain.GridTelegramRepository for TDEngine.
 type GridStore = sqlsink.GridStore
 
-// SolarStore implements domain.EnvoySolarRepository for TDEngine.
+// SolarStore implements domain.SolarRepository for TDEngine.
 type SolarStore = sqlsink.SolarStore
 
 // DucoStore implements domain.DucoRepository for TDEngine.
@@ -54,7 +52,11 @@ func buildDSN(cfg Config) string {
 
 // New opens and pings a TDEngine connection.
 func New(ctx context.Context, cfg Config, logger *slog.Logger) (*DB, error) {
-	return sqlsink.Open(ctx, sqlsink.TDEngineDialect(), buildDSN(cfg), cfg.Host, cfg.Database, logger)
+	connector, err := newConnector(buildDSN(cfg))
+	if err != nil {
+		return nil, err
+	}
+	return sqlsink.OpenConnector(ctx, sqlsink.TDEngineDialect(), connector, cfg.Host, cfg.Database, logger)
 }
 
 // NewDBFromSQL wraps an existing *sql.DB. Used in tests. Pool tuning is

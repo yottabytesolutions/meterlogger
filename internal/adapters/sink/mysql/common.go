@@ -6,6 +6,7 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"net"
 	"strconv"
@@ -33,7 +34,7 @@ type HeatStore = sqlsink.HeatStore
 // GridStore implements domain.GridTelegramRepository for MySQL.
 type GridStore = sqlsink.GridStore
 
-// SolarStore implements domain.EnvoySolarRepository for MySQL.
+// SolarStore implements domain.SolarRepository for MySQL.
 type SolarStore = sqlsink.SolarStore
 
 // DucoStore implements domain.DucoRepository for MySQL.
@@ -53,15 +54,27 @@ func buildDSN(cfg Config) string {
 	return mc.FormatDSN()
 }
 
+func dialect() sqlsink.Dialect {
+	return sqlsink.MySQLDialect().WithErrorCode(errorNumber)
+}
+
+// errorNumber returns the number of an error that the server reported.
+func errorNumber(err error) string {
+	if mysqlErr, ok := errors.AsType[*gomysql.MySQLError](err); ok {
+		return strconv.Itoa(int(mysqlErr.Number))
+	}
+	return ""
+}
+
 // New opens and pings a MySQL connection.
 func New(ctx context.Context, cfg Config, logger *slog.Logger) (*DB, error) {
-	return sqlsink.Open(ctx, sqlsink.MySQLDialect(), buildDSN(cfg), cfg.Host, cfg.Database, logger)
+	return sqlsink.Open(ctx, dialect(), buildDSN(cfg), cfg.Host, cfg.Database, logger)
 }
 
 // NewDBFromSQL wraps an existing *sql.DB. Used in tests. Pool tuning is
 // applied so the test surface mirrors production behaviour.
 func NewDBFromSQL(db *sql.DB, logger *slog.Logger) *DB {
-	return sqlsink.NewDBFromSQL(sqlsink.MySQLDialect(), db, logger)
+	return sqlsink.NewDBFromSQL(dialect(), db, logger)
 }
 
 // NewHeatStore creates and migrates a HeatStore.

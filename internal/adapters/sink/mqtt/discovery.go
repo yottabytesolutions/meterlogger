@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // Home Assistant device classes, state classes, and units used by the sensor
@@ -54,6 +55,7 @@ type sensor struct {
 	stateClass  string
 	unit        string
 	diagnostic  bool
+	expireAfter time.Duration
 }
 
 func (s sensor) objectID() string {
@@ -92,6 +94,7 @@ type discoveryConfig struct {
 	StateClass          string         `json:"state_class,omitempty"`
 	UnitOfMeasurement   string         `json:"unit_of_measurement,omitempty"`
 	EntityCategory      string         `json:"entity_category,omitempty"`
+	ExpireAfter         int            `json:"expire_after,omitempty"`
 }
 
 // publishDiscovery announces one retained config message per sensor under
@@ -118,6 +121,7 @@ func (c *Client) publishDiscovery(
 			DeviceClass:         s.deviceClass,
 			StateClass:          s.stateClass,
 			UnitOfMeasurement:   s.unit,
+			ExpireAfter:         int(s.expireAfter.Seconds()),
 		}
 		if s.diagnostic {
 			msg.EntityCategory = "diagnostic"

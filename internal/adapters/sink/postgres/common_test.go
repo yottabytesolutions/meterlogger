@@ -2,11 +2,14 @@ package postgres
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/url"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const dialectName = "postgres"
@@ -77,14 +80,14 @@ func TestBuildDSN(t *testing.T) {
 	}
 }
 
-// expectApplied reports the highest schema version of any store (grid v2)
+// expectApplied reports the highest schema version of any store (solar v3)
 // as already applied so no DDL runs.
 func expectApplied(mock sqlmock.Sqlmock, component string) {
 	mock.ExpectExec("CREATE TABLE IF NOT EXISTS meterlogger_schema_migrations").
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery("SELECT COALESCE").
 		WithArgs(component).
-		WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(2))
+		WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(3))
 }
 
 // TestWiring exercises the delegation into sqlsink with the postgres dialect:
@@ -118,5 +121,25 @@ func TestWiring(t *testing.T) {
 	}
 	if metErr := mock.ExpectationsWereMet(); metErr != nil {
 		t.Error(metErr)
+	}
+}
+
+func TestSQLState(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "server error", err: &pgconn.PgError{Code: "23505"}, want: "23505"},
+		{name: "wrapped server error", err: fmt.Errorf("exec: %w", &pgconn.PgError{Code: "55P03"}), want: "55P03"},
+		{name: "other error", err: io.ErrUnexpectedEOF, want: ""},
+		{name: "no error", err: nil, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sqlState(tt.err); got != tt.want {
+				t.Errorf("sqlState() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

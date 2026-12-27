@@ -25,9 +25,8 @@ const (
 	DeviceTypeHeatCool = 12
 )
 
-// WaterReading is one deduplicated water meter capture carried in a grid
-// meter's P1 telegram. CapturedAt is the deduplication key, exactly as for
-// GasReading.
+// WaterReading is one water meter capture carried in a grid
+// meter's P1 telegram. CapturedAt and SerialNo identify it.
 type WaterReading struct {
 	CapturedAt time.Time // meter-supplied capture time
 	ReceivedAt time.Time // when the carrying telegram was read
@@ -37,9 +36,8 @@ type WaterReading struct {
 	ReadingM3  float64
 }
 
-// ThermalReading is one deduplicated heat or cooling meter capture carried in
-// a grid meter's P1 telegram. CapturedAt is the deduplication key, exactly as
-// for GasReading.
+// ThermalReading is one heat or cooling meter capture carried in
+// a grid meter's P1 telegram. CapturedAt and SerialNo identify it.
 type ThermalReading struct {
 	CapturedAt time.Time // meter-supplied capture time
 	ReceivedAt time.Time // when the carrying telegram was read

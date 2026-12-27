@@ -38,7 +38,7 @@ flowchart TD
     subgraph domain["internal/domain/"]
         dgrid["grid.go\nGridTelegram · GridTelegramReader · GridTelegramRepository"]
         dheat["heat.go\nHeatTelegram · HeatMeterReader · HeatMeterRepository"]
-        dsolar["solar.go\nEnvoySolarData · InverterDetails · EnvoySolarReader · EnvoySolarRepository"]
+        dsolar["solar.go\nSolarData · SolarGateway · InverterDetails · SolarReader · SolarRepository"]
         dvent["ventilation.go\nDucoBoxStatus · node structs · DucoReader · DucoRepository"]
     end
 
@@ -47,6 +47,7 @@ flowchart TD
         svcgrid["gridloggingservice.go"]
         svcheat["heatloggingservice.go"]
         svcsolar["solarloggingservice.go"]
+        svcbackfill["solarbackfillservice.go"]
         svcduco["ducoservice.go"]
     end
 
@@ -92,6 +93,7 @@ flowchart TD
     svcgrid --> dgrid
     svcheat --> dheat
     svcsolar --> dsolar
+    svcbackfill --> dsolar
     svcduco --> dvent
     main --> svc
     main --> config
@@ -220,6 +222,10 @@ fails, the service sends `SIGTERM` to itself to trigger a clean shutdown.
 | Read error (heat/solar/grid)                | Logs error, increments `read_errors_total`, retries on next tick |
 | Ventilation read/store error                | Logs error, sends `SIGTERM`, returns from service loop           |
 | Store error (heat/solar/grid)               | Logs error, sends `SIGTERM`, returns from service loop           |
+| Solar gateway unavailable                   | Keeps polling; `/readyz` fails after 5 polls in a row            |
+| Solar backfill: unusable day                | Skips the day, 7 attempts at most                                |
+| Solar backfill: gateway does not answer     | Retries after 10 minutes                                         |
+| Solar backfill: other error                 | Ends the run until the next night at 01:00                       |
 | Flush error                                 | Logs error, sends `SIGTERM`, returns from service loop           |
 | Context cancelled (SIGINT/SIGTERM)          | All services stop cleanly, QuestDB connection flushed and closed |
 

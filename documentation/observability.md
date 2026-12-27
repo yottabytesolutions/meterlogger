@@ -12,7 +12,7 @@ The health server starts automatically on `HTTPServer.Port` (default `8080`).
 | Endpoint   | Method | Description                                                                                                                |
 |------------|--------|----------------------------------------------------------------------------------------------------------------------------|
 | `/healthz` | GET    | **Liveness** - `200 OK` while no sink has been continuously failing for `HTTPServer.LivenessFailureThreshold` (default 90s) |
-| `/readyz`  | GET    | **Readiness** - `200 OK` if all enabled sinks are currently reachable; `503 Service Unavailable` if any sink is down       |
+| `/readyz`  | GET    | **Readiness** - `200 OK` if all checks pass; `503 Service Unavailable` if any sink is down or the solar gateway stays unavailable |
 | `/metrics` | GET    | Prometheus metrics in text exposition format                                                                               |
 
 ### Readiness detail
@@ -23,6 +23,12 @@ is required. QuestDB reports the state of its persistent ILP/TCP connection and 
 consecutive failed writes or flushes; this reuses the already-open connection instead of dialling a new one
 per probe. MQTT reports whether the broker connection is open. Each check runs with a 1-second timeout; if
 any sink fails, the endpoint returns `503 Service Unavailable` with details in the JSON body.
+
+The `solar` source adds a check named `solar gateway`. It fails after 5 polls in a row in which the
+gateway was unavailable (connection errors, timeouts, 5xx responses), and passes again after the
+first poll that it answers. The check reports as degraded, so it never fails `/healthz`: a restart
+does not bring the gateway back. The Docker `HEALTHCHECK` probes `/readyz`, so the container shows as
+unhealthy during such an outage.
 
 ### QuestDB connection loss
 
@@ -149,7 +155,7 @@ requiring a running metrics stack. Prometheus adds fine-grained signal once the 
 | Signal                                    | Tool needed                    | What it shows                                |
 |-------------------------------------------|--------------------------------|----------------------------------------------|
 | Container restart                         | None                           | A source is failing; container is recovering |
-| `/readyz` → 503                           | Any HTTP client                | A sink (DB) is unreachable                   |
+| `/readyz` → 503                           | Any HTTP client                | A sink (DB) is unreachable, or the solar gateway stays unavailable |
 | `/healthz` → 503                          | Any HTTP client                | A sink has been unreachable past the threshold; container restart pending |
 | `meterlogger_read_errors_total`           | Prometheus                     | Read errors by source over time              |
 | `meterlogger_last_read_timestamp_seconds` | Prometheus + Grafana           | Gaps in data collection                      |

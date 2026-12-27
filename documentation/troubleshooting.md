@@ -31,6 +31,9 @@ The heat probe uses the reader selected by `Heat.Reader`. With a Kamstrup optica
 HEAT_READER=optical HEAT_SERIALINTERFACE=/dev/ttyUSB0 meterlogger probe --source heat
 ```
 
+> **Breaking change:** `probe --source solar` prints the gateway serial as `Gateway.Serial` instead
+> of `EnvoySerial`.
+
 Run both after any config or wiring change. A failing probe isolates the problem to the
 source side (device, network, credentials); a failing `validate --ping` isolates it to the sink
 side.
@@ -108,7 +111,7 @@ for the full token flow. Check, in order:
    serial causes the token exchange (`entrez.enphaseenergy.com/tokens`) to fail even after a
    successful login.
 3. **`Enphase.EnvoyURL`** - must be reachable on the local network and include the scheme, e.g.
-   `https://192.168.1.100`. This is used for the actual data queries once a token is obtained; it
+   `https://192.168.1.100`. A value without `http://` or `https://` is rejected at startup. This is used for the actual data queries once a token is obtained; it
    is not involved in authentication itself, but a wrong or unreachable URL surfaces as connection
    errors on the subsequent `production.json` / `inventory.json` calls rather than an auth error.
 
@@ -182,7 +185,7 @@ no sources enabled in configuration; set Enabled: true for at least one source o
   `QuestDB.Enabled` no longer defaults to `true` - every sink must be explicitly enabled. See
   [configuration.md - Enabling and disabling sinks](./configuration.md#enabling-and-disabling-sinks).
 - **No sources enabled**: none of `Heat.Enabled`, `Grid.Enabled`, `Enphase.Enabled`,
-  `Ventilation.Enabled` is `true`, and no `--source` flag was passed. Either set the relevant
+  `APsystems.Enabled`, `Ventilation.Enabled` is `true`, and no `--source` flag was passed. Either set the relevant
   `Enabled: true` in the config, or pass `--source heat|grid|solar|ventilation` explicitly. Per the
   one-container-per-source model, `--source` selects which already-enabled source actually runs -
   see [deployment.md - Container isolation model](./deployment.md#container-isolation-model).

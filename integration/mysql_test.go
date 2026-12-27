@@ -3,38 +3,23 @@
 package integration
 
 import (
+	"context"
 	"testing"
 
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/mysql"
+	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/sqlsink"
 )
 
-// TestMySQLSink connects to a real MySQL server, migrates, stores one record
-// per repository, flushes and closes. The second round re-runs the
-// constructors to prove the migration ledger is idempotent.
 func TestMySQLSink(t *testing.T) {
 	p := paramsFromEnv(t, "MYSQL", 3306, "meter", "meterpass")
-	cfg := mysql.Config{
-		Host:     p.Host,
-		Port:     p.Port,
-		User:     p.User,
-		Password: p.Password,
-		Database: p.Database,
+	open := func(ctx context.Context) (*sqlsink.DB, error) {
+		return mysql.New(ctx, mysqlConfig(p), testLogger())
 	}
-	ctors := sqlSinkCtors{
-		heat:  mysql.NewHeatStore,
-		grid:  mysql.NewGridStore,
-		solar: mysql.NewSolarStore,
-		duco:  mysql.NewDucoStore,
-	}
-	for _, round := range migrationRounds() {
-		t.Run(round, func(t *testing.T) {
-			ctx := t.Context()
-			db, err := mysql.New(ctx, cfg, testLogger())
-			if err != nil {
-				t.Fatalf("mysql.New: %v", err)
-			}
-			defer closeDB(t, db)
-			storeFlushClose(ctx, t, newSQLStores(ctx, t, db, ctors))
-		})
+	testSQLSink(t, open, openRaw(t, "mysql", mysqlDSN(p)))
+}
+
+func mysqlConfig(p dbParams) mysql.Config {
+	return mysql.Config{
+		Host: p.Host, Port: p.Port, User: p.User, Password: p.Password, Database: p.Database,
 	}
 }

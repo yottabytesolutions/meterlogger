@@ -20,7 +20,7 @@ type mockSolarSink struct {
 	closed   int
 }
 
-func (m *mockSolarSink) StoreEnvoySolarData(_ context.Context, _ domain.EnvoySolarData) error {
+func (m *mockSolarSink) StoreSolarData(_ context.Context, _ domain.SolarData) error {
 	m.stored++
 	return m.storeErr
 }
@@ -35,26 +35,26 @@ func (m *mockSolarSink) Close() error {
 	return m.closeErr
 }
 
-func TestSolarRepository_StoreEnvoySolarData_AllSucceed(t *testing.T) {
+func TestSolarRepository_StoreSolarData_AllSucceed(t *testing.T) {
 	s1 := &mockSolarSink{}
 	s2 := &mockSolarSink{}
-	repo := multisink.NewSolarRepository([]domain.EnvoySolarRepository{s1, s2}, testLogger())
+	repo := multisink.NewSolarRepository([]domain.SolarRepository{s1, s2}, testLogger())
 
-	data := domain.EnvoySolarData{ReadingTime: time.Now()}
-	if err := repo.StoreEnvoySolarData(context.Background(), data); err != nil {
-		t.Errorf("StoreEnvoySolarData: %v", err)
+	data := domain.SolarData{ReadingTime: time.Now()}
+	if err := repo.StoreSolarData(context.Background(), data); err != nil {
+		t.Errorf("StoreSolarData: %v", err)
 	}
 	if s1.stored != 1 || s2.stored != 1 {
 		t.Errorf("expected both sinks stored once; got s1=%d s2=%d", s1.stored, s2.stored)
 	}
 }
 
-func TestSolarRepository_StoreEnvoySolarData_OneFails(t *testing.T) {
+func TestSolarRepository_StoreSolarData_OneFails(t *testing.T) {
 	s1 := &mockSolarSink{storeErr: errors.New("solar error")}
 	s2 := &mockSolarSink{}
-	repo := multisink.NewSolarRepository([]domain.EnvoySolarRepository{s1, s2}, testLogger())
+	repo := multisink.NewSolarRepository([]domain.SolarRepository{s1, s2}, testLogger())
 
-	err := repo.StoreEnvoySolarData(context.Background(), domain.EnvoySolarData{})
+	err := repo.StoreSolarData(context.Background(), domain.SolarData{})
 	if err == nil {
 		t.Error("expected error, got nil")
 	}
@@ -66,7 +66,7 @@ func TestSolarRepository_StoreEnvoySolarData_OneFails(t *testing.T) {
 func TestSolarRepository_Flush(t *testing.T) {
 	s1 := &mockSolarSink{}
 	s2 := &mockSolarSink{}
-	repo := multisink.NewSolarRepository([]domain.EnvoySolarRepository{s1, s2}, testLogger())
+	repo := multisink.NewSolarRepository([]domain.SolarRepository{s1, s2}, testLogger())
 	if err := repo.Flush(context.Background()); err != nil {
 		t.Errorf("Flush: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestSolarRepository_Flush(t *testing.T) {
 func TestSolarRepository_Close(t *testing.T) {
 	s1 := &mockSolarSink{}
 	s2 := &mockSolarSink{}
-	repo := multisink.NewSolarRepository([]domain.EnvoySolarRepository{s1, s2}, testLogger())
+	repo := multisink.NewSolarRepository([]domain.SolarRepository{s1, s2}, testLogger())
 	if err := repo.Close(); err != nil {
 		t.Errorf("Close: %v", err)
 	}
@@ -93,5 +93,5 @@ func TestSolarRepository_Panic_EmptySinks(t *testing.T) {
 			t.Error("expected panic for empty sinks")
 		}
 	}()
-	multisink.NewSolarRepository([]domain.EnvoySolarRepository{}, testLogger())
+	multisink.NewSolarRepository([]domain.SolarRepository{}, testLogger())
 }

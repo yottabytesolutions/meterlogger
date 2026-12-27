@@ -30,6 +30,8 @@ const (
 	httpClientTimeout  = 10 * time.Second
 	tokenRefreshBuffer = 3600 * time.Second // duration before expiry to refresh token
 
+	maxEnvoyResponseBytes = 16 << 20
+
 	// HTTP transport tuning. Envoy is a single host on the LAN, so a small pool
 	// with a long idle timeout keeps the TCP/TLS connection alive across polls
 	// and avoids re-resolving DNS and re-negotiating TLS on every read.
@@ -98,28 +100,28 @@ func newEnvoyHTTPClient() *http.Client {
 	}
 }
 
-func (e *EnvoyReader) ReadEnvoySolarData(ctx context.Context) (domain.EnvoySolarData, error) {
+func (e *EnvoyReader) ReadSolarData(ctx context.Context) (domain.SolarData, error) {
 	if err := e.ensureToken(ctx); err != nil {
 		e.logger.ErrorContext(ctx, "Failed to get a valid token", slog.Any("error", err))
-		return domain.EnvoySolarData{}, err
+		return domain.SolarData{}, err
 	}
 
 	meterData, err := e.getMeterData(ctx)
 	if err != nil {
 		e.logger.ErrorContext(ctx, "Failed to get meter data", slog.Any("error", err))
-		return domain.EnvoySolarData{}, err
+		return domain.SolarData{}, err
 	}
 
 	inventoryData, err := e.getInventoryData(ctx)
 	if err != nil {
 		e.logger.ErrorContext(ctx, "Failed to get inventory data", slog.Any("error", err))
-		return domain.EnvoySolarData{}, err
+		return domain.SolarData{}, err
 	}
 
 	inverterData, err := e.getInverterData(ctx)
 	if err != nil {
 		e.logger.ErrorContext(ctx, "Failed to get inverter data", slog.Any("error", err))
-		return domain.EnvoySolarData{}, err
+		return domain.SolarData{}, err
 	}
 
 	// device_data is supplementary: it enriches inverter rows with electrical
@@ -153,7 +155,7 @@ func (e *EnvoyReader) ReadEnvoySolarData(ctx context.Context) (domain.EnvoySolar
 
 	if inverterProductionData == nil {
 		e.logger.ErrorContext(ctx, "Inverter Production data not found")
-		return domain.EnvoySolarData{}, errors.New("inverters data not found")
+		return domain.SolarData{}, errors.New("inverters data not found")
 	}
 
 	deviceLookup := deviceDataBySerial(deviceData)
@@ -178,14 +180,32 @@ func (e *EnvoyReader) ReadEnvoySolarData(ctx context.Context) (domain.EnvoySolar
 		}
 	}
 
-	return domain.EnvoySolarData{
+	return domain.SolarData{
+		Gateway:      e.gateway(),
 		ReadingTime:  time.Unix(int64(inverterProductionData.ReadingTime), 0),
 		ProductionWh: inverterProductionData.WhLifetime,
 		Watt:         inverterProductionData.WNow,
 		PanelCount:   inverterProductionData.ActiveCount,
-		EnvoySerial:  e.cfg.Serial,
 		Inverters:    inverters,
 	}, nil
+}
+
+func (e *EnvoyReader) gateway() domain.SolarGateway {
+	return domain.SolarGateway{
+		Serial:       e.cfg.Serial,
+		Manufacturer: "Enphase",
+		Model:        "Envoy",
+		InverterMetrics: []domain.InverterMetric{
+			domain.MetricPower,
+			domain.MetricEnergyToday,
+			domain.MetricDCVoltage,
+			domain.MetricDCCurrent,
+			domain.MetricACVoltage,
+			domain.MetricACFrequency,
+			domain.MetricTemperature,
+			domain.MetricSignal,
+		},
+	}
 }
 
 func (e *EnvoyReader) ensureToken(ctx context.Context) error {
@@ -265,7 +285,7 @@ func queryEnvoy(ctx context.Context, url string, token string, logger *slog.Logg
 
 	response, err := httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to send request: %w", err)
+		return nil, fmt.Errorf("%w: failed to send request: %w", domain.ErrDeviceUnavailable, err)
 	}
 	defer func() {
 		if closeErr := response.Body.Close(); closeErr != nil {
@@ -273,11 +293,17 @@ func queryEnvoy(ctx context.Context, url string, token string, logger *slog.Logg
 		}
 	}()
 
-	body, err := io.ReadAll(response.Body)
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxEnvoyResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("failed to read response body: %w", err)
+		return nil, fmt.Errorf("%w: failed to read response body: %w", domain.ErrDeviceUnavailable, err)
+	}
+	if len(body) > maxEnvoyResponseBytes {
+		return nil, fmt.Errorf("response exceeds %d bytes", maxEnvoyResponseBytes)
 	}
 
+	if response.StatusCode >= http.StatusInternalServerError {
+		return nil, fmt.Errorf("%w: status %s", domain.ErrDeviceUnavailable, response.Status)
+	}
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("unexpected status code. got=%d, want=%d", response.StatusCode, http.StatusOK)
 	}

@@ -57,11 +57,11 @@ func (m *mockHeatRepo) Close() error { return nil }
 
 type mockSolarReader struct {
 	mu      sync.Mutex
-	data    domain.EnvoySolarData
+	data    domain.SolarData
 	readErr error
 }
 
-func (m *mockSolarReader) ReadEnvoySolarData(_ context.Context) (domain.EnvoySolarData, error) {
+func (m *mockSolarReader) ReadSolarData(_ context.Context) (domain.SolarData, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.data, m.readErr
@@ -69,13 +69,13 @@ func (m *mockSolarReader) ReadEnvoySolarData(_ context.Context) (domain.EnvoySol
 
 type mockSolarRepo struct {
 	mu       sync.Mutex
-	stored   []domain.EnvoySolarData
+	stored   []domain.SolarData
 	storeErr error
 	flushed  int
 	flushErr error
 }
 
-func (m *mockSolarRepo) StoreEnvoySolarData(_ context.Context, d domain.EnvoySolarData) error {
+func (m *mockSolarRepo) StoreSolarData(_ context.Context, d domain.SolarData) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.stored = append(m.stored, d)
@@ -309,7 +309,7 @@ func TestNewSolarLoggingService(t *testing.T) {
 }
 
 func TestSolarLoggingService_Start_ContextCancel(t *testing.T) {
-	reader := &mockSolarReader{data: domain.EnvoySolarData{Watt: 250}}
+	reader := &mockSolarReader{data: domain.SolarData{Watt: 250}}
 	repo := &mockSolarRepo{}
 	svc := NewSolarLoggingService(reader, repo, time.Hour, time.Hour, testLogger())
 
@@ -329,7 +329,7 @@ func TestSolarLoggingService_Start_ContextCancel(t *testing.T) {
 }
 
 func TestSolarLoggingService_Start_StoresData(t *testing.T) {
-	reader := &mockSolarReader{data: domain.EnvoySolarData{Watt: 300}}
+	reader := &mockSolarReader{data: domain.SolarData{Watt: 300}}
 	repo := &mockSolarRepo{}
 	svc := NewSolarLoggingService(reader, repo, 10*time.Millisecond, time.Hour, testLogger())
 
@@ -351,7 +351,7 @@ func TestSolarLoggingService_Start_StoresData(t *testing.T) {
 func TestSolarLoggingService_RunReadAndStore_LogsSuccessfulDataFlow(t *testing.T) {
 	var logOutput bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logOutput, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	reader := &mockSolarReader{data: domain.EnvoySolarData{Watt: 300}}
+	reader := &mockSolarReader{data: domain.SolarData{Watt: 300}}
 	repo := &mockSolarRepo{}
 	svc := NewSolarLoggingService(reader, repo, time.Hour, time.Hour, logger)
 
@@ -365,7 +365,7 @@ func TestSolarLoggingService_RunReadAndStore_LogsSuccessfulDataFlow(t *testing.T
 }
 
 func TestSolarLoggingService_Start_Flushes(t *testing.T) {
-	reader := &mockSolarReader{data: domain.EnvoySolarData{}}
+	reader := &mockSolarReader{data: domain.SolarData{}}
 	repo := &mockSolarRepo{}
 	svc := NewSolarLoggingService(reader, repo, time.Hour, 10*time.Millisecond, testLogger())
 
@@ -810,7 +810,7 @@ func TestSolarLoggingService_Start_ReadError(t *testing.T) {
 // the service escalates via processKiller.
 func TestSolarLoggingService_Start_StoreError(t *testing.T) {
 	withSafeKillerSignal(func(killerCalled <-chan struct{}) {
-		reader := &mockSolarReader{data: domain.EnvoySolarData{Watt: 100}}
+		reader := &mockSolarReader{data: domain.SolarData{Watt: 100}}
 		repo := &mockSolarRepo{storeErr: errors.New("store failure")}
 		svc := NewSolarLoggingService(reader, repo, time.Millisecond, time.Hour, testLogger())
 
@@ -849,7 +849,7 @@ func TestSolarLoggingService_Start_StoreErrorEscalates(t *testing.T) {
 	}
 	defer func() { processKiller = orig }()
 
-	reader := &mockSolarReader{data: domain.EnvoySolarData{Watt: 100}}
+	reader := &mockSolarReader{data: domain.SolarData{Watt: 100}}
 	repo := &mockSolarRepo{storeErr: errors.New("store failure")}
 	svc := NewSolarLoggingService(reader, repo, time.Millisecond, time.Hour, testLogger())
 

@@ -27,16 +27,31 @@ const (
 type Dialect struct {
 	name        string
 	displayName string
+	// driver is the database/sql driver name. Empty for a dialect that connects
+	// with OpenConnector.
 	driver      string
 	placeholder schemastore.PlaceholderStyle
 	typeName    func(columnKind) string
 	notNull     bool
-	// quoteChar wraps column identifiers in DDL and inserts so reserved
-	// words like the duco "show" column work on every dialect.
-	quoteChar   string
+	quote       quoter
 	newMigrator func(db *sql.DB, logger *slog.Logger) migrator
 	postCreate  func(ctx context.Context, db *sql.DB, table string) error
+	keys        keyModel
+	errorCode   func(err error) string
 }
+
+// WithErrorCode returns the dialect with the function that reads the server's
+// code from a driver error, and returns "" for any other error. The sink
+// packages supply it, because sqlsink does not import the drivers. Without it
+// a migration fails on duplicate rows instead of removing them.
+func (d Dialect) WithErrorCode(code func(err error) string) Dialect {
+	d.errorCode = code
+	return d
+}
+
+func noPostCreate(context.Context, *sql.DB, string) error { return nil }
+
+func noErrorCode(error) string { return "" }
 
 func (d Dialect) placeholders(n int) string {
 	var b strings.Builder
@@ -126,9 +141,11 @@ func PostgresDialect() Dialect {
 		placeholder: schemastore.DollarPlaceholder,
 		typeName:    postgresTypeName,
 		notNull:     true,
-		quoteChar:   `"`,
+		quote:       `"`,
 		newMigrator: newSQLMigrator(schemastore.DollarPlaceholder),
-		postCreate:  nil,
+		postCreate:  noPostCreate,
+		keys:        uniqueIndex{},
+		errorCode:   noErrorCode,
 	}
 }
 
@@ -160,9 +177,11 @@ func MySQLDialect() Dialect {
 		placeholder: schemastore.QuestionPlaceholder,
 		typeName:    mysqlTypeName,
 		notNull:     true,
-		quoteChar:   "`",
+		quote:       "`",
 		newMigrator: newSQLMigrator(schemastore.QuestionPlaceholder),
-		postCreate:  nil,
+		postCreate:  noPostCreate,
+		keys:        uniqueKey{},
+		errorCode:   noErrorCode,
 	}
 }
 
@@ -171,19 +190,16 @@ func TDEngineDialect() Dialect {
 	return Dialect{
 		name:        "tdengine",
 		displayName: "TDEngine",
-		driver:      "taosRestful",
+		driver:      "",
 		placeholder: schemastore.QuestionPlaceholder,
 		typeName:    tdengineTypeName,
 		notNull:     false,
-		quoteChar:   "`",
+		quote:       "`",
 		newMigrator: func(db *sql.DB, logger *slog.Logger) migrator {
 			return schemastore.NewTDEngineMigrator(db, logger)
 		},
-		postCreate: nil,
+		postCreate: noPostCreate,
+		keys:       compositeKey{},
+		errorCode:  noErrorCode,
 	}
-}
-
-// quoteIdent wraps a column name in the dialect's identifier quotes.
-func (d Dialect) quoteIdent(name string) string {
-	return d.quoteChar + name + d.quoteChar
 }

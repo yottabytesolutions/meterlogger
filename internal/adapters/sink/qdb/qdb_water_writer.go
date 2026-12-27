@@ -18,7 +18,11 @@ type QuestDBWaterWriter struct {
 }
 
 // NewQuestDBWaterWriter creates a water reading writer for the given measurement.
-func NewQuestDBWaterWriter(client *DBClient, measurement string, logger *slog.Logger) *QuestDBWaterWriter {
+func NewQuestDBWaterWriter(
+	client *DBClient,
+	measurement string,
+	logger *slog.Logger,
+) *QuestDBWaterWriter {
 	return &QuestDBWaterWriter{
 		client:      client,
 		measurement: measurement,

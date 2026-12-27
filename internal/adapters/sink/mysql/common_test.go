@@ -2,6 +2,8 @@ package mysql
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"log/slog"
 	"testing"
 
@@ -66,14 +68,14 @@ func TestBuildDSN(t *testing.T) {
 	}
 }
 
-// expectApplied reports the highest schema version of any store (grid v2)
+// expectApplied reports the highest schema version of any store (solar v3)
 // as already applied so no DDL runs.
 func expectApplied(mock sqlmock.Sqlmock, component string) {
 	mock.ExpectExec("CREATE TABLE IF NOT EXISTS meterlogger_schema_migrations").
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery("SELECT COALESCE").
 		WithArgs(component).
-		WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(2))
+		WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(3))
 }
 
 // TestWiring exercises the delegation into sqlsink with the mysql dialect:
@@ -107,5 +109,25 @@ func TestWiring(t *testing.T) {
 	}
 	if metErr := mock.ExpectationsWereMet(); metErr != nil {
 		t.Error(metErr)
+	}
+}
+
+func TestErrorNumber(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "server error", err: &gomysql.MySQLError{Number: 1062}, want: "1062"},
+		{name: "wrapped server error", err: fmt.Errorf("exec: %w", &gomysql.MySQLError{Number: 1061}), want: "1061"},
+		{name: "other error", err: io.ErrUnexpectedEOF, want: ""},
+		{name: "no error", err: nil, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := errorNumber(tt.err); got != tt.want {
+				t.Errorf("errorNumber() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

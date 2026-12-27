@@ -18,7 +18,11 @@ type QuestDBThermalWriter struct {
 }
 
 // NewQuestDBThermalWriter creates a thermal reading writer for the given measurement.
-func NewQuestDBThermalWriter(client *DBClient, measurement string, logger *slog.Logger) *QuestDBThermalWriter {
+func NewQuestDBThermalWriter(
+	client *DBClient,
+	measurement string,
+	logger *slog.Logger,
+) *QuestDBThermalWriter {
 	return &QuestDBThermalWriter{
 		client:      client,
 		measurement: measurement,

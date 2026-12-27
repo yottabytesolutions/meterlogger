@@ -196,7 +196,7 @@ func TestParseMBusDevices_MalformedSkipped(t *testing.T) {
 // The W/S suffix must disambiguate the repeated hour at the DST fall-back.
 // On 2019-10-27 the Dutch clock showed 02:30 twice: first in CEST (UTC+2),
 // then in CET (UTC+1).
-func TestParseMBusTimestamp_DSTFallback(t *testing.T) {
+func TestParseDSMRTimestamp_DSTFallback(t *testing.T) {
 	loc := mustLocation(t)
 	tests := []struct {
 		name      string
@@ -216,21 +216,21 @@ func TestParseMBusTimestamp_DSTFallback(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseMBusTimestamp(tt.timestamp, loc)
+			got, err := parseDSMRTimestamp(tt.timestamp, loc)
 			if err != nil {
-				t.Fatalf("parseMBusTimestamp(%q) error: %v", tt.timestamp, err)
+				t.Fatalf("parseDSMRTimestamp(%q) error: %v", tt.timestamp, err)
 			}
 			if !got.Equal(tt.wantUTC) {
-				t.Errorf("parseMBusTimestamp(%q) = %v, want %v", tt.timestamp, got.UTC(), tt.wantUTC)
+				t.Errorf("parseDSMRTimestamp(%q) = %v, want %v", tt.timestamp, got.UTC(), tt.wantUTC)
 			}
 		})
 	}
 }
 
-func TestParseMBusTimestamp_InvalidLength(t *testing.T) {
+func TestParseDSMRTimestamp_InvalidLength(t *testing.T) {
 	loc := mustLocation(t)
-	if _, err := parseMBusTimestamp("12345", loc); err == nil {
-		t.Error("parseMBusTimestamp should reject a short timestamp")
+	if _, err := parseDSMRTimestamp("12345", loc); err == nil {
+		t.Error("parseDSMRTimestamp should reject a short timestamp")
 	}
 }
 

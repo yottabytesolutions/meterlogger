@@ -15,6 +15,15 @@ var errTest = errors.New("test error")
 
 const coalesceQuery = "SELECT COALESCE"
 
+const (
+	postgresPrefix  = "postgres"
+	mysqlPrefix     = "mysql"
+	timescalePrefix = "timescaledb"
+
+	colSerialNo = "serial_no"
+	colNodeID   = "node_id"
+)
+
 func testLogger() *slog.Logger {
 	return slog.New(slog.DiscardHandler)
 }
@@ -26,15 +35,44 @@ type dialectCase struct {
 	dialect      sqlsink.Dialect
 	versionQuery string
 	hypertable   bool
+	// addKey returns the statement that puts the key on a table. Nil if the
+	// table has the key from the start.
+	addKey func(table, device string) string
+}
+
+func postgresAddKey(table, device string) string {
+	return "CREATE UNIQUE INDEX IF NOT EXISTS " + table + "_key ON " + table + ` \("ts", "` + device + `"\)`
+}
+
+func mysqlAddKey(table, device string) string {
+	return "ALTER TABLE " + table + " ADD UNIQUE KEY " + table + "_key \\(`ts`, `" + device + "`\\)"
+}
+
+// serverError stands in for the error type of a driver. Its value is the code
+// that the server reported.
+type serverError string
+
+func (e serverError) Error() string { return "server error " + string(e) }
+
+func serverErrorCode(err error) string {
+	reported, _ := errors.AsType[serverError](err)
+	return string(reported)
 }
 
 func dialectCases() []dialectCase {
 	return []dialectCase{
-		{prefix: "postgres", dialect: sqlsink.PostgresDialect(), versionQuery: coalesceQuery},
-		{prefix: "mysql", dialect: sqlsink.MySQLDialect(), versionQuery: coalesceQuery},
 		{
-			prefix: "timescaledb", dialect: sqlsink.TimescaleDBDialect(),
+			prefix: postgresPrefix, dialect: sqlsink.PostgresDialect().WithErrorCode(serverErrorCode),
+			versionQuery: coalesceQuery, addKey: postgresAddKey,
+		},
+		{
+			prefix: mysqlPrefix, dialect: sqlsink.MySQLDialect().WithErrorCode(serverErrorCode),
+			versionQuery: coalesceQuery, addKey: mysqlAddKey,
+		},
+		{
+			prefix: timescalePrefix, dialect: sqlsink.TimescaleDBDialect().WithErrorCode(serverErrorCode),
 			versionQuery: coalesceQuery, hypertable: true,
+			addKey: postgresAddKey,
 		},
 		{prefix: "tdengine", dialect: sqlsink.TDEngineDialect(), versionQuery: "SELECT MAX"},
 	}
@@ -60,31 +98,44 @@ func testPingDB(t *testing.T, d sqlsink.Dialect) (*sqlsink.DB, sqlmock.Sqlmock) 
 }
 
 // expectMigrationFull expects a full migration run: ledger table create,
-// version query for the exact component key, table creates, version record.
-// alterCount is the number of ALTER TABLE statements run by later migration
-// versions (grid version 2); each extra version records once more.
-func expectMigrationFull(mock sqlmock.Sqlmock, dc dialectCase, component string, tableCount, alterCount int) {
+// version query for the exact component key, table creates, added columns, the
+// key of each table, and a record of every version. The keys of devices are the
+// table names, in order.
+func expectMigrationFull(
+	mock sqlmock.Sqlmock, dc dialectCase, component string, alterCount int, devices ...[2]string,
+) {
+	recorded := func() {
+		mock.ExpectExec("INSERT INTO meterlogger_schema_migrations").
+			WillReturnResult(sqlmock.NewResult(1, 1))
+	}
 	mock.ExpectExec("CREATE TABLE IF NOT EXISTS meterlogger_schema_migrations").
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(dc.versionQuery).
 		WithArgs(component).
 		WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(0))
-	for range tableCount {
-		mock.ExpectExec("CREATE TABLE IF NOT EXISTS").WillReturnResult(sqlmock.NewResult(0, 0))
+	for _, table := range devices {
+		create := "CREATE TABLE IF NOT EXISTS " + table[0] + ` \(`
+		if dc.addKey == nil {
+			create += "\\s+`ts` TIMESTAMP,\\s+`" + table[1] + "` (VARCHAR\\(\\d+\\)|INT) PRIMARY KEY,"
+		}
+		mock.ExpectExec(create).WillReturnResult(sqlmock.NewResult(0, 0))
 		if dc.hypertable {
 			mock.ExpectExec("SELECT create_hypertable").WillReturnResult(sqlmock.NewResult(0, 0))
 		}
 	}
-	mock.ExpectExec("INSERT INTO meterlogger_schema_migrations").
-		WillReturnResult(sqlmock.NewResult(1, 1))
-	if alterCount == 0 {
-		return
+	recorded()
+	if alterCount > 0 {
+		for range alterCount {
+			mock.ExpectExec("ALTER TABLE").WillReturnResult(sqlmock.NewResult(0, 0))
+		}
+		recorded()
 	}
-	for range alterCount {
-		mock.ExpectExec("ALTER TABLE").WillReturnResult(sqlmock.NewResult(0, 0))
+	if dc.addKey != nil {
+		for _, table := range devices {
+			mock.ExpectExec(dc.addKey(table[0], table[1])).WillReturnResult(sqlmock.NewResult(0, 0))
+		}
 	}
-	mock.ExpectExec("INSERT INTO meterlogger_schema_migrations").
-		WillReturnResult(sqlmock.NewResult(1, 1))
+	recorded()
 }
 
 // expectMigrationAppliedAt expects the ledger to report version as already
@@ -98,11 +149,11 @@ func expectMigrationAppliedAt(mock sqlmock.Sqlmock, dc dialectCase, component st
 }
 
 func expectMigrationAlreadyApplied(mock sqlmock.Sqlmock, dc dialectCase, component string) {
-	expectMigrationAppliedAt(mock, dc, component, 1)
+	expectMigrationAppliedAt(mock, dc, component, anyLaterVersion)
 }
 
-// latestGridVersion is the current grid schema version (peak demand columns).
-const latestGridVersion = 2
+// anyLaterVersion is higher than every schema version.
+const anyLaterVersion = 1000
 
 func TestDB_Name(t *testing.T) {
 	for _, dc := range dialectCases() {
@@ -146,36 +197,65 @@ func TestDB_Check(t *testing.T) {
 func TestMigrationComponentKeys(t *testing.T) {
 	type storeCase struct {
 		kind       string
-		tableCount int
+		tables     [][2]string
 		alterCount int
 		construct  func(ctx context.Context, db *sqlsink.DB) error
 	}
 	stores := []storeCase{
-		{kind: "heat", tableCount: 1, construct: func(ctx context.Context, db *sqlsink.DB) error {
-			_, err := sqlsink.NewHeatStore(ctx, db, "m", testLogger())
-			return err
-		}},
-		{kind: "grid", tableCount: 1, alterCount: 3, construct: func(ctx context.Context, db *sqlsink.DB) error {
-			_, err := sqlsink.NewGridStore(ctx, db, "m", testLogger())
-			return err
-		}},
-		{kind: "gas", tableCount: 1, construct: func(ctx context.Context, db *sqlsink.DB) error {
-			_, err := sqlsink.NewGasStore(ctx, db, "m", testLogger())
-			return err
-		}},
-		{kind: "water", tableCount: 1, construct: func(ctx context.Context, db *sqlsink.DB) error {
-			_, err := sqlsink.NewWaterStore(ctx, db, "m", testLogger())
-			return err
-		}},
-		{kind: "thermal", tableCount: 1, construct: func(ctx context.Context, db *sqlsink.DB) error {
-			_, err := sqlsink.NewThermalStore(ctx, db, "m", testLogger())
-			return err
-		}},
-		{kind: "solar", tableCount: 2, alterCount: 15, construct: func(ctx context.Context, db *sqlsink.DB) error {
-			_, err := sqlsink.NewSolarStore(ctx, db, "m", testLogger())
-			return err
-		}},
-		{kind: "duco", tableCount: 4, construct: func(ctx context.Context, db *sqlsink.DB) error {
+		{
+			kind:   "heat",
+			tables: [][2]string{{"m", colSerialNo}},
+			construct: func(ctx context.Context, db *sqlsink.DB) error {
+				_, err := sqlsink.NewHeatStore(ctx, db, "m", testLogger())
+				return err
+			},
+		},
+		{
+			kind:       "grid",
+			tables:     [][2]string{{"m", colSerialNo}},
+			alterCount: 3,
+			construct: func(ctx context.Context, db *sqlsink.DB) error {
+				_, err := sqlsink.NewGridStore(ctx, db, "m", testLogger())
+				return err
+			},
+		},
+		{
+			kind:   "gas",
+			tables: [][2]string{{"m", colSerialNo}},
+			construct: func(ctx context.Context, db *sqlsink.DB) error {
+				_, err := sqlsink.NewGasStore(ctx, db, "m", testLogger())
+				return err
+			},
+		},
+		{
+			kind:   "water",
+			tables: [][2]string{{"m", colSerialNo}},
+			construct: func(ctx context.Context, db *sqlsink.DB) error {
+				_, err := sqlsink.NewWaterStore(ctx, db, "m", testLogger())
+				return err
+			},
+		},
+		{
+			kind:   "thermal",
+			tables: [][2]string{{"m", colSerialNo}},
+			construct: func(ctx context.Context, db *sqlsink.DB) error {
+				_, err := sqlsink.NewThermalStore(ctx, db, "m", testLogger())
+				return err
+			},
+		},
+		{
+			kind:       "solar",
+			alterCount: 15, tables: [][2]string{
+				{"m", "envoy_serial"}, {"m_inverters", "inverter_serial"},
+			},
+			construct: func(ctx context.Context, db *sqlsink.DB) error {
+				_, err := sqlsink.NewSolarStore(ctx, db, "m", testLogger())
+				return err
+			},
+		},
+		{kind: "duco", tables: [][2]string{
+			{"m_box_general", "rf_home_id"}, {"m_node", colNodeID}, {"m_box_node", colNodeID}, {"m_valve", colNodeID},
+		}, construct: func(ctx context.Context, db *sqlsink.DB) error {
 			_, err := sqlsink.NewDucoStore(ctx, db, "m", testLogger())
 			return err
 		}},
@@ -185,7 +265,7 @@ func TestMigrationComponentKeys(t *testing.T) {
 			t.Run(dc.prefix+"_"+sc.kind, func(t *testing.T) {
 				db, mock := testDB(t, dc.dialect)
 				component := dc.prefix + "_" + sc.kind + "_m"
-				expectMigrationFull(mock, dc, component, sc.tableCount, sc.alterCount)
+				expectMigrationFull(mock, dc, component, sc.alterCount, sc.tables...)
 				if err := sc.construct(context.Background(), db); err != nil {
 					t.Fatalf("construct: %v", err)
 				}

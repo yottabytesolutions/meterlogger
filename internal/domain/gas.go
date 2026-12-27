@@ -21,9 +21,9 @@ type MBusDeviceReading struct {
 // DeviceTypeGas is the EN 13757-3 medium code for a gas meter.
 const DeviceTypeGas = 3
 
-// GasReading is one deduplicated gas meter capture. The meter updates the
+// GasReading is one gas meter capture. The meter updates the
 // value every 5 minutes (DSMR 5) or hourly (DSMR 4 and older) while the
-// telegram repeats it far more often; CapturedAt is the deduplication key.
+// telegram repeats it far more often. CapturedAt and SerialNo identify it.
 type GasReading struct {
 	CapturedAt time.Time // meter-supplied capture time
 	ReceivedAt time.Time // when the carrying telegram was read

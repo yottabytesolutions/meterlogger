@@ -142,6 +142,7 @@ QuestDB:
   Enabled: true
   Host: questdb
   Port: 9009
+  HTTPPort: 9000
   User: admin
   Password: quest
 
@@ -228,7 +229,7 @@ Every MeterLogger instance starts an HTTP server (default port 8080) with three 
 | Endpoint   | Purpose                                                                                                |
 |------------|--------------------------------------------------------------------------------------------------------|
 | `/healthz` | Liveness - `503` once a sink has been continuously down for `HTTPServer.LivenessFailureThreshold` (90s) |
-| `/readyz`  | Readiness - `200 OK` when all enabled sinks are reachable, `503` if any sink is currently down         |
+| `/readyz`  | Readiness - `503` if any sink is currently down, or the solar gateway stays unavailable                |
 | `/metrics` | Prometheus metrics in text exposition format                                                           |
 
 The split between liveness and readiness is intentional: a brief sink outage flips `/readyz` so traffic stops
@@ -343,7 +344,7 @@ services:
   questdb:
     image: questdb/questdb:latest
     ports:
-      - "9000:9000"   # web console
+      - "9000:9000"   # web console and HTTP API (deduplication keys, solar backfill)
       - "9009:9009"   # ILP ingestion
     volumes:
       - questdb-data:/root/.questdb
@@ -352,7 +353,9 @@ volumes:
   questdb-data:
 ```
 
-Web console at `http://localhost:9000`. Tables are created on first write.
+Web console at `http://localhost:9000`. meterlogger creates the tables at startup over the HTTP API,
+with their deduplication keys. If the HTTP API does not answer, they are created on first write,
+without keys. See [data-model.md](./data-model.md#one-row-per-reading).
 
 ### PostgreSQL
 
@@ -444,6 +447,9 @@ side. MeterLogger publishes retained MQTT discovery config messages, so Home Ass
   power (W), voltage, current, temperatures, CO2, humidity, and the gas counter (m³).
 - Availability tracking: all sensors go unavailable when meterlogger stops or loses the broker,
   via a retained last-will message on `<TopicPrefix>/status`.
+- Expiry for solar inverters, which go offline after dark: their live sensors (power, voltage,
+  temperature) become unavailable after three missed reports, which is 15 minutes, or three scrape
+  intervals if `ScrapeInterval` is longer than 5 minutes. Energy counters keep their last value.
 
 The grid energy counters, gas counter, and solar production sensor use
 `state_class: total_increasing` with energy/gas device classes, so they can be selected directly

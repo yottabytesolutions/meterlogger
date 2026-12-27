@@ -7,14 +7,16 @@
 //
 // Each test reads its connection parameters from environment variables and
 // calls t.Skip when the <PREFIX>_HOST variable is unset. The contract per
-// sink (prefix POSTGRES, TIMESCALEDB, MYSQL, CLICKHOUSE):
+// sink (prefix POSTGRES, TIMESCALEDB, MYSQL, CLICKHOUSE, TDENGINE):
 //
 //	<PREFIX>_HOST      required, enables the test
 //	<PREFIX>_PORT      optional, defaults to the sink's standard port
-//	<PREFIX>_USER      optional, defaults to "meter" ("default" for ClickHouse)
-//	<PREFIX>_PASSWORD  optional, defaults to "meterpass" ("" for ClickHouse)
+//	<PREFIX>_USER      optional, defaults to "meter" ("default" for ClickHouse,
+//	                   "root" for TDEngine)
+//	<PREFIX>_PASSWORD  optional, defaults to "meterpass" ("" for ClickHouse,
+//	                   "taosdata" for TDEngine)
 //	<PREFIX>_DB        optional, defaults to "meterlogger"
 //
-// TDEngine and QuestDB are deliberately not covered here: neither has a
-// reliable official service-container setup for CI.
+// The QuestDB tests use QUESTDB_HOST, QUESTDB_PORT (ILP) and
+// QUESTDB_HTTP_PORT.
 package integration

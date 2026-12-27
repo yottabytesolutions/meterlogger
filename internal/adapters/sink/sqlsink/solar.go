@@ -5,10 +5,11 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/yottabytesolutions/meterlogger/internal/adapters/schemastore"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
-// SolarStore implements domain.EnvoySolarRepository.
+// SolarStore implements domain.SolarRepository.
 type SolarStore struct {
 	db             *DB
 	table          string
@@ -19,33 +20,39 @@ type SolarStore struct {
 
 // NewSolarStore creates and migrates a SolarStore. Version 1 creates the solar
 // and inverter tables; version 2 adds the per-panel device_data columns to the
-// inverter table.
+// inverter table; version 3 adds the keys.
 func NewSolarStore(ctx context.Context, db *DB, table string, logger *slog.Logger) (*SolarStore, error) {
-	tables := []migrationTable{
-		{name: table, columns: solarColumns()},
-		{name: table + "_inverters", columns: solarInverterColumnsV1()},
+	system := tableDef{name: table, columns: solarColumns(), device: schemastore.ColumnEnvoySerial}
+	inverters := tableDef{
+		name:    table + "_inverters",
+		columns: solarInverterColumns(),
+		device:  schemastore.ColumnInverterSerial,
 	}
-	deviceCols := addColumnsMigration(
-		db.dialect, db.db, solarInverterVersion,
-		"add inverter device_data columns", table+"_inverters", solarInverterDeviceColumns(),
-	)
-	if err := migrate(ctx, db, "solar", table, "create solar tables", tables, logger, deviceCols); err != nil {
+	invertersV1 := inverters
+	invertersV1.columns = solarInverterColumnsV1()
+	err := migrate(ctx, db, "solar", table, "create solar tables", []tableDef{system, invertersV1}, logger,
+		addColumnsMigration(
+			db.dialect, db.db, schemastore.SolarInverterVersion,
+			"add inverter device_data columns", inverters.name, solarInverterDeviceColumns(),
+		),
+		addKeyMigration(db, schemastore.SolarKeyVersion, system, inverters))
+	if err != nil {
 		return nil, err
 	}
 	return &SolarStore{
 		db:             db,
 		table:          table,
-		insert:         insertSQL(db.dialect, table, solarColumns()),
-		insertInverter: insertSQL(db.dialect, table+"_inverters", solarInverterColumns()),
+		insert:         insertSQL(db.dialect, system),
+		insertInverter: insertSQL(db.dialect, inverters),
 		logger:         logger,
 	}, nil
 }
 
-// StoreEnvoySolarData inserts solar data and inverter details.
-func (s *SolarStore) StoreEnvoySolarData(ctx context.Context, d domain.EnvoySolarData) error {
+// StoreSolarData inserts solar data and inverter details.
+func (s *SolarStore) StoreSolarData(ctx context.Context, d domain.SolarData) error {
 	_, err := s.db.db.ExecContext(
 		ctx, s.insert,
-		d.ReadingTime, d.EnvoySerial, d.ProductionWh, d.Watt, d.PanelCount,
+		d.ReadingTime, d.Gateway.Serial, d.ProductionWh, d.Watt, d.PanelCount,
 	)
 	if err != nil {
 		s.logger.ErrorContext(ctx, s.db.dialect.name+": store solar failed",
@@ -56,7 +63,7 @@ func (s *SolarStore) StoreEnvoySolarData(ctx context.Context, d domain.EnvoySola
 	for _, inv := range d.Inverters {
 		_, invErr := s.db.db.ExecContext(
 			ctx, s.insertInverter,
-			inv.ReportTime, d.EnvoySerial, inv.SerialNumber, inv.Chaneid,
+			inv.ReportTime, d.Gateway.Serial, inv.SerialNumber, inv.Chaneid,
 			inv.Operating, inv.Communicating, inv.Producing,
 			inv.Phase, inv.LastReportedWatts, inv.MaxReportWatts,
 			strings.Join(inv.DeviceStatus, ","),

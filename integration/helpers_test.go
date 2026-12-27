@@ -4,6 +4,7 @@ package integration
 
 import (
 	"context"
+	"database/sql"
 	"log/slog"
 	"os"
 	"strconv"
@@ -66,6 +67,9 @@ func envInt(t *testing.T, key string, fallback int) int {
 	return n
 }
 
+// sslDisabled is the SSLMode of the PostgreSQL based test servers.
+const sslDisabled = "disable"
+
 // closeDB closes a database handle and fails the test on error. Meant for
 // use in defer, where the error would otherwise be lost.
 func closeDB(t *testing.T, db interface{ Close() error }) {
@@ -79,48 +83,54 @@ func testLogger() *slog.Logger {
 	return slog.New(slog.DiscardHandler)
 }
 
-// sqlStoreCtor matches the store constructors of the postgres, timescaledb
-// and mysql wrapper packages, whose store types all alias sqlsink.
-type sqlStoreCtor[S any] func(context.Context, *sqlsink.DB, string, *slog.Logger) (*S, error)
+// storeCtor matches the store constructors of the sink packages.
+type storeCtor[DB, S any] func(context.Context, *DB, string, *slog.Logger) (*S, error)
 
-// sqlSinkCtors bundles the four wrapper constructors of one SQL sink package.
-type sqlSinkCtors struct {
-	heat  sqlStoreCtor[sqlsink.HeatStore]
-	grid  sqlStoreCtor[sqlsink.GridStore]
-	solar sqlStoreCtor[sqlsink.SolarStore]
-	duco  sqlStoreCtor[sqlsink.DucoStore]
+// newStore runs a constructor, which migrates the schema.
+func newStore[DB, S any](t *testing.T, ctor storeCtor[DB, S], db *DB, table string) *S {
+	t.Helper()
+	store, err := ctor(t.Context(), db, table, testLogger())
+	if err != nil {
+		t.Fatalf("create %s store: %v", table, err)
+	}
+	return store
 }
 
-// newSQLStores runs the wrapper constructors, which migrate the schema, and
-// returns the stores behind their domain interfaces.
-func newSQLStores(ctx context.Context, t *testing.T, db *sqlsink.DB, c sqlSinkCtors) sinkStores {
+// testSQLSink connects twice to a real server, migrates, and stores the same
+// readings. The second round proves that migrations and stores are idempotent.
+func testSQLSink(t *testing.T, open func(ctx context.Context) (*sqlsink.DB, error), raw *sql.DB) {
 	t.Helper()
-	heat, err := c.heat(ctx, db, "heat", testLogger())
-	if err != nil {
-		t.Fatalf("NewHeatStore: %v", err)
+	for _, round := range migrationRounds() {
+		t.Run(round, func(t *testing.T) {
+			db, err := open(t.Context())
+			if err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			defer closeDB(t, db)
+			storeFlushClose(t.Context(), t, sinkStores{
+				heat:    newStore(t, sqlsink.NewHeatStore, db, "heat"),
+				grid:    newStore(t, sqlsink.NewGridStore, db, "grid"),
+				gas:     newStore(t, sqlsink.NewGasStore, db, "gas"),
+				water:   newStore(t, sqlsink.NewWaterStore, db, "water"),
+				thermal: newStore(t, sqlsink.NewThermalStore, db, "thermal"),
+				solar:   newStore(t, sqlsink.NewSolarStore, db, "solar"),
+				duco:    newStore(t, sqlsink.NewDucoStore, db, "duco"),
+			})
+		})
 	}
-	grid, err := c.grid(ctx, db, "grid", testLogger())
-	if err != nil {
-		t.Fatalf("NewGridStore: %v", err)
-	}
-	solar, err := c.solar(ctx, db, "solar", testLogger())
-	if err != nil {
-		t.Fatalf("NewSolarStore: %v", err)
-	}
-	duco, err := c.duco(ctx, db, "duco", testLogger())
-	if err != nil {
-		t.Fatalf("NewDucoStore: %v", err)
-	}
-	return sinkStores{heat: heat, grid: grid, solar: solar, duco: duco}
+	verifyOneRowPerTable(t, raw, "")
 }
 
 // sinkStores bundles one repository of each kind, expressed as domain
 // interfaces so SQL and ClickHouse sinks share the same exercise path.
 type sinkStores struct {
-	heat  domain.HeatMeterRepository
-	grid  domain.GridTelegramRepository
-	solar domain.EnvoySolarRepository
-	duco  domain.DucoRepository
+	heat    domain.HeatMeterRepository
+	grid    domain.GridTelegramRepository
+	gas     domain.GasRepository
+	water   domain.WaterRepository
+	thermal domain.ThermalRepository
+	solar   domain.SolarRepository
+	duco    domain.DucoRepository
 }
 
 // storeFlushClose writes one representative record to every store, flushes,
@@ -133,8 +143,22 @@ func storeFlushClose(ctx context.Context, t *testing.T, s sinkStores) {
 	if err := s.grid.StoreGridTelegram(ctx, gridTelegram()); err != nil {
 		t.Fatalf("StoreGridTelegram: %v", err)
 	}
-	if err := s.solar.StoreEnvoySolarData(ctx, solarData()); err != nil {
-		t.Fatalf("StoreEnvoySolarData: %v", err)
+	captured := heatTelegram().Timestamp
+	if err := s.gas.StoreGasReading(ctx, domain.GasReading{CapturedAt: captured, ReceivedAt: captured}); err != nil {
+		t.Fatalf("StoreGasReading: %v", err)
+	}
+	if err := s.water.StoreWaterReading(
+		ctx,
+		domain.WaterReading{CapturedAt: captured, ReceivedAt: captured},
+	); err != nil {
+		t.Fatalf("StoreWaterReading: %v", err)
+	}
+	thermal := domain.ThermalReading{CapturedAt: captured, ReceivedAt: captured}
+	if err := s.thermal.StoreThermalReading(ctx, thermal); err != nil {
+		t.Fatalf("StoreThermalReading: %v", err)
+	}
+	if err := s.solar.StoreSolarData(ctx, solarData()); err != nil {
+		t.Fatalf("StoreSolarData: %v", err)
 	}
 	if err := s.duco.StoreBoxStatus(ctx, ducoBoxStatus()); err != nil {
 		t.Fatalf("StoreBoxStatus: %v", err)
@@ -147,12 +171,51 @@ func storeFlushClose(ctx context.Context, t *testing.T, s sinkStores) {
 	for name, repo := range map[string]interface {
 		Flush(context.Context) error
 		Close() error
-	}{"heat": s.heat, "grid": s.grid, "solar": s.solar, "duco": s.duco} {
+	}{
+		"heat": s.heat, "grid": s.grid, "gas": s.gas, "water": s.water, "thermal": s.thermal,
+		"solar": s.solar, "duco": s.duco,
+	} {
 		if err := repo.Flush(ctx); err != nil {
 			t.Fatalf("Flush %s: %v", name, err)
 		}
 		if err := repo.Close(); err != nil {
 			t.Fatalf("Close %s: %v", name, err)
+		}
+	}
+}
+
+// openRaw connects to the database under test without the sink adapters.
+func openRaw(t *testing.T, driver, dsn string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open(driver, dsn)
+	if err != nil {
+		t.Fatalf("open %s: %v", driver, err)
+	}
+	t.Cleanup(func() { closeDB(t, db) })
+	return db
+}
+
+// storedTables names the tables that storeFlushClose writes to.
+func storedTables() []string {
+	return []string{
+		"heat", "grid", "gas", "water", "thermal", "solar", "solar_inverters",
+		"duco_box_general", "duco_node", "duco_box_node", "duco_valve",
+	}
+}
+
+// verifyOneRowPerTable checks that the readings, which every round stored
+// again, replaced themselves. The suffix completes the query.
+func verifyOneRowPerTable(t *testing.T, db *sql.DB, suffix string) {
+	t.Helper()
+	for _, table := range storedTables() {
+		var count int
+		// Table names come from the fixed list above, not user input.
+		if err := db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+table+suffix).Scan(&count); err != nil {
+			t.Errorf("count %s: %v", table, err)
+			continue
+		}
+		if count != 1 {
+			t.Errorf("table %s: got %d rows, want 1", table, count)
 		}
 	}
 }
@@ -192,10 +255,10 @@ func gridTelegram() domain.GridTelegram {
 	}
 }
 
-func solarData() domain.EnvoySolarData {
+func solarData() domain.SolarData {
 	ts := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
-	return domain.EnvoySolarData{
-		ReadingTime: ts, ProductionWh: 123.4, Watt: 567.8, PanelCount: 10, EnvoySerial: "e1",
+	return domain.SolarData{
+		ReadingTime: ts, ProductionWh: 123.4, Watt: 567.8, PanelCount: 10, Gateway: domain.SolarGateway{Serial: "e1"},
 		Inverters: []domain.InverterDetails{{
 			SerialNumber: "inv1", Chaneid: 3, Producing: true, Operating: true,
 			Phase: "L1", Communicating: false, ReportTime: ts.Add(time.Minute),
@@ -206,6 +269,7 @@ func solarData() domain.EnvoySolarData {
 
 func ducoBoxStatus() domain.DucoBoxStatus {
 	return domain.DucoBoxStatus{
+		ReadingTime: heatTelegram().Timestamp,
 		EnergyFan: domain.EnergyFan{
 			ExhaustFanSpeed: 1200, SupplyFanSpeed: 1100,
 			ExhaustFanPwmPercentage: 45, SupplyFanPwmPercentage: 40,
@@ -221,7 +285,8 @@ func ducoBoxStatus() domain.DucoBoxStatus {
 
 func ducoNodes() []domain.DucoNodeStatus {
 	base := domain.BaseDucoNodeStatus{
-		Node: 2, DevType: "SENS", Netw: "rf", Location: "hall", State: "auto",
+		ReadingTime: heatTelegram().Timestamp,
+		Node:        2, DevType: "SENS", Netw: "rf", Location: "hall", State: "auto",
 		Cntdwn: 1, Mode: "AUTO", Ovrl: 3, Snsr: 4, Cerr: 5,
 		Swversion: "1.2", Serialnb: "sn2", Show: 6, Link: 7,
 	}

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -16,19 +17,20 @@ import (
 var solarTracer = otel.Tracer("solar-meter-service")
 
 type SolarLoggingService struct {
-	source         domain.EnvoySolarReader
-	sink           domain.EnvoySolarRepository
+	source         domain.SolarReader
+	sink           domain.SolarRepository
 	interval       time.Duration
 	flushInterval  time.Duration
 	logger         *slog.Logger
 	metrics        *metrics.Metrics
-	dedup          *inverterDeduplicator
+	stored         storedReadings
+	availability   *DeviceAvailability
 	dataFlowLogged bool
 }
 
 func NewSolarLoggingService(
-	source domain.EnvoySolarReader,
-	sink domain.EnvoySolarRepository,
+	source domain.SolarReader,
+	sink domain.SolarRepository,
 	interval time.Duration,
 	flushInterval time.Duration,
 	logger *slog.Logger,
@@ -40,7 +42,8 @@ func NewSolarLoggingService(
 		flushInterval: flushInterval,
 		logger:        logger,
 		metrics:       metrics.NewNoop(),
-		dedup:         newInverterDeduplicator(),
+		stored:        storedReadings{},
+		availability:  newDeviceAvailability("solar gateway"),
 	}
 }
 
@@ -48,6 +51,11 @@ func NewSolarLoggingService(
 func (s *SolarLoggingService) WithMetrics(m *metrics.Metrics) *SolarLoggingService {
 	s.metrics = m
 	return s
+}
+
+// Availability is the readiness check that fails while the gateway is out.
+func (s *SolarLoggingService) Availability() *DeviceAvailability {
+	return s.availability
 }
 
 func (s *SolarLoggingService) Start(ctx context.Context) {
@@ -61,7 +69,7 @@ func (s *SolarLoggingService) Start(ctx context.Context) {
 		case <-flushTicker.C:
 			err := withStoreTimeout(ctx, s.sink.Flush)
 			if err != nil {
-				s.logger.ErrorContext(ctx, "error flushing envoy data", slog.Any("error", err))
+				s.logger.ErrorContext(ctx, "error flushing solar data", slog.Any("error", err))
 			}
 		case <-ticker.C:
 			if stop := s.handleTick(ctx, &consecutiveErrors); stop {
@@ -76,6 +84,9 @@ func (s *SolarLoggingService) Start(ctx context.Context) {
 // handleTick runs one read-and-store cycle. Returns true if the service should stop.
 func (s *SolarLoggingService) handleTick(ctx context.Context, consecutiveErrors *int) bool {
 	err := s.runReadAndStore(ctx)
+	if !transientDeviceRead(err) {
+		s.availability.answered()
+	}
 	if err == nil {
 		*consecutiveErrors = 0
 		return false
@@ -85,16 +96,17 @@ func (s *SolarLoggingService) handleTick(ctx context.Context, consecutiveErrors 
 	if ctx.Err() != nil {
 		return true
 	}
-	// Restarting cannot repair a temporarily unavailable gateway. Keep polling;
-	// read-error/freshness metrics and readiness continue to expose the outage.
+	// Restarting cannot repair an unavailable gateway. Keep polling; the
+	// availability check turns readiness red while the outage lasts.
 	if transientDeviceRead(err) {
 		*consecutiveErrors = 0
+		s.availability.unavailable(err)
 		s.metrics.ReadErrorsTotal.WithLabelValues("solar").Inc()
 		s.logger.WarnContext(ctx, "solar gateway unavailable; retrying next poll", slog.Any("error", err))
 		return false
 	}
 	*consecutiveErrors++
-	s.logger.ErrorContext(ctx, "error processing envoy data",
+	s.logger.ErrorContext(ctx, "error processing solar data",
 		slog.Any("error", err),
 		slog.Int("consecutiveErrors", *consecutiveErrors),
 	)
@@ -112,7 +124,7 @@ func (s *SolarLoggingService) runReadAndStore(ctx context.Context) error {
 	ctx, span := solarTracer.Start(ctx, "ReadAndStore")
 	defer span.End()
 
-	meterData, err := s.source.ReadEnvoySolarData(ctx)
+	meterData, err := s.source.ReadSolarData(ctx)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "read solar data failed")
@@ -122,24 +134,22 @@ func (s *SolarLoggingService) runReadAndStore(ctx context.Context) error {
 	s.metrics.ReadsTotal.WithLabelValues("solar").Inc()
 	s.metrics.LastReadTime.WithLabelValues("solar").SetToCurrentTime()
 
-	// Deduplicate per-inverter rows so a poll faster than the ~5 minute
-	// microinverter report cadence does not store repeated identical rows. The
-	// gateway aggregate is left untouched and stored on every poll.
-	total := len(meterData.Inverters)
-	meterData = s.dedup.filter(meterData)
-	if dropped := total - len(meterData.Inverters); dropped > 0 {
-		s.logger.DebugContext(ctx, "solar: skipped inverter rows with no new report",
-			slog.Int("skipped", dropped), slog.Int("fresh", len(meterData.Inverters)))
-	}
+	// The gateway repeats an inverter report until there is a new one.
+	meterData.Inverters = slices.DeleteFunc(slices.Clone(meterData.Inverters), func(inv domain.InverterDetails) bool {
+		return s.stored.contains(inv.SerialNumber, inv.ReportTime)
+	})
 
 	storeErr := withStoreTimeout(ctx, func(c context.Context) error {
-		return s.sink.StoreEnvoySolarData(c, meterData)
+		return s.sink.StoreSolarData(c, meterData)
 	})
 	if storeErr != nil {
 		span.RecordError(storeErr)
 		span.SetStatus(codes.Error, "store solar data failed")
 		s.metrics.WriteErrorsTotal.WithLabelValues("multisink", "solar").Inc()
 		return storeErr
+	}
+	for _, inv := range meterData.Inverters {
+		s.stored[inv.SerialNumber] = inv.ReportTime
 	}
 	s.metrics.WritesTotal.WithLabelValues("multisink", "solar").Inc()
 	if !s.dataFlowLogged {

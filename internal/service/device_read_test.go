@@ -3,9 +3,12 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"testing"
 	"time"
+
+	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
 func TestDeviceReadAvailabilityClassification(t *testing.T) {
@@ -16,6 +19,8 @@ func TestDeviceReadAvailabilityClassification(t *testing.T) {
 	}{
 		{"source timeout", deviceReadError{context.DeadlineExceeded}, true},
 		{"source network reset", deviceReadError{&net.OpError{Op: "read", Net: "tcp", Err: errors.New("reset")}}, true},
+		{"source unavailable", deviceReadError{fmt.Errorf("get: %w", domain.ErrDeviceUnavailable)}, true},
+		{"sink unavailable", domain.ErrDeviceUnavailable, false},
 		{"sink timeout", context.DeadlineExceeded, false},
 		{"device authentication", deviceReadError{errors.New("HTTP 401")}, false},
 		{"malformed device data", deviceReadError{errors.New("invalid JSON")}, false},

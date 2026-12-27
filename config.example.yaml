@@ -30,6 +30,7 @@ QuestDB:
   Enabled: true
   Host: questdb
   Port: 9009
+  HTTPPort: 9000 # HTTP API: deduplication keys and solar backfill
   User: admin
   Password: quest
   # Rows are held in memory while QuestDB is unreachable and replayed when it
@@ -217,6 +218,17 @@ Enphase:
   Password: secret
   Serial: 122140012345 # Envoy gateway serial number
   ScrapeInterval: 5m
+
+# ── Solar (APsystems ECU web interface) ────────────────────
+# Alternative to Enphase, enable only one of the two. No login is needed. The
+# ECU interface language must be English. One inverter row is written per
+# channel (panel), with the serial number suffixed -A, -B, and so on.
+APsystems:
+  Enabled: false
+  Measurement: solar
+  ECUURL: http://ecu.example.lan
+  ScrapeInterval: 1m # the ECU refreshes every 5 minutes; unchanged rows are skipped
+  Backfill: false # copy the history the ECU remembers to QuestDB
 
 # ── Ventilation (DucoBox HTTP API) ─────────────────────────
 Ventilation:

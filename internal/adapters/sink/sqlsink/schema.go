@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/schemastore"
@@ -28,54 +29,67 @@ type column struct {
 	notNull bool
 }
 
-const colSerialNo = "serial_no"
-
-// gridDemandVersion is the grid schema version that adds the Belgian peak
-// demand columns.
-const gridDemandVersion = 2
-
-// migrationTable pairs a concrete table name with its column definitions.
-type migrationTable struct {
+// tableDef defines a table. The time and device of a reading identify a row, so
+// storing a reading again replaces it.
+type tableDef struct {
 	name    string
 	columns []column
+	device  string
 }
 
-func createTableSQL(d Dialect, table string, cols []column) string {
-	defs := make([]string, len(cols))
-	for i, c := range cols {
-		def := d.quoteIdent(c.name) + " " + d.typeName(c.kind)
+func (t tableDef) key() []string { return []string{schemastore.ColumnTime, t.device} }
+
+// keyName leaves out the schema of a qualified table name: an index name
+// cannot carry one.
+func (t tableDef) keyName() string {
+	return t.name[strings.LastIndexByte(t.name, '.')+1:] + "_key"
+}
+
+func (t tableDef) columnNames() []string {
+	names := make([]string, len(t.columns))
+	for i, c := range t.columns {
+		names[i] = c.name
+	}
+	return names
+}
+
+func (t tableDef) valueColumnNames() []string {
+	key := t.key()
+	return slices.DeleteFunc(t.columnNames(), func(name string) bool { return slices.Contains(key, name) })
+}
+
+func createTableSQL(d Dialect, t tableDef) string {
+	defs := make([]string, len(t.columns))
+	for i, c := range t.columns {
+		defs[i] = d.quote.ident(c.name) + " " + d.typeName(c.kind)
 		if c.notNull && d.notNull {
-			def += " NOT NULL"
+			defs[i] += " NOT NULL"
 		}
-		defs[i] = def
 	}
 	// table name comes from config, not user HTTP input.
-	return "CREATE TABLE IF NOT EXISTS " + table + " (\n    " + strings.Join(defs, ",\n    ") + "\n)"
+	return "CREATE TABLE IF NOT EXISTS " + t.name + " (\n    " +
+		strings.Join(d.keys.declare(d.quote, t, defs), ",\n    ") + "\n)"
 }
 
-func insertSQL(d Dialect, table string, cols []column) string {
-	names := make([]string, len(cols))
-	for i, c := range cols {
-		names[i] = d.quoteIdent(c.name)
-	}
-	return "INSERT INTO " + table + " (" + strings.Join(names, ", ") +
-		") VALUES (" + d.placeholders(len(cols)) + ")"
+// insertSQL returns the statement that stores a row or replaces the one with
+// the same key.
+func insertSQL(d Dialect, t tableDef) string {
+	return "INSERT INTO " + t.name + " (" + d.quote.list(t.columnNames()) +
+		") VALUES (" + d.placeholders(len(t.columns)) + ")" + d.keys.upsert(d.quote, t)
 }
 
-func createTablesMigration(d Dialect, db *sql.DB, description string, tables []migrationTable) []schemastore.Migration {
+func createTablesMigration(d Dialect, db *sql.DB, description string, tables []tableDef) []schemastore.Migration {
 	return []schemastore.Migration{
 		{
 			Version:     1,
 			Description: description,
 			Up: func(ctx context.Context) error {
 				for _, t := range tables {
-					if _, err := db.ExecContext(ctx, createTableSQL(d, t.name, t.columns)); err != nil {
+					if _, err := db.ExecContext(ctx, createTableSQL(d, t)); err != nil {
 						return err
 					}
-					if d.postCreate != nil {
-						if err := d.postCreate(ctx, db, t.name); err != nil {
-							return err
-						}
+					if err := d.postCreate(ctx, db, t.name); err != nil {
+						return err
 					}
 				}
 				return nil
@@ -90,7 +104,7 @@ func createTablesMigration(d Dialect, db *sql.DB, description string, tables []m
 // initial table creation, ordered by version.
 func migrate(
 	ctx context.Context, db *DB, kind, table, description string,
-	tables []migrationTable, logger *slog.Logger, extra ...schemastore.Migration,
+	tables []tableDef, logger *slog.Logger, extra ...schemastore.Migration,
 ) error {
 	d := db.dialect
 	m := d.newMigrator(db.db, logger)
@@ -104,9 +118,9 @@ func migrate(
 
 func heatColumns() []column {
 	return []column{
-		{name: "ts", kind: kindTimestamp, notNull: true},
+		{name: schemastore.ColumnTime, kind: kindTimestamp, notNull: true},
 		{name: "meter_id", kind: kindText, notNull: true},
-		{name: colSerialNo, kind: kindText, notNull: true},
+		{name: schemastore.ColumnSerialNo, kind: kindText, notNull: true},
 		{name: "power_w", kind: kindBigInt, notNull: true},
 		{name: "energy_gj", kind: kindDouble, notNull: true},
 		{name: "t_forward_c", kind: kindDouble, notNull: true},
@@ -123,9 +137,9 @@ func heatColumns() []column {
 // not change: version 2 adds the peak demand columns on top of it.
 func gridColumnsV1() []column {
 	return []column{
-		{name: "ts", kind: kindTimestamp, notNull: true},
+		{name: schemastore.ColumnTime, kind: kindTimestamp, notNull: true},
 		{name: "meter_type", kind: kindText},
-		{name: colSerialNo, kind: kindText},
+		{name: schemastore.ColumnSerialNo, kind: kindText},
 		{name: "usage_counter1", kind: kindDouble},
 		{name: "usage_counter2", kind: kindDouble},
 		{name: "output_counter1", kind: kindDouble},
@@ -182,7 +196,7 @@ func addColumnsMigration(
 				// The table name comes from config and the column names from the
 				// static schema definitions, not from user input.
 				//nolint:gosec // G202: no user input in this DDL
-				stmt := "ALTER TABLE " + table + " ADD COLUMN " + d.quoteIdent(c.name) + " " + d.typeName(c.kind)
+				stmt := "ALTER TABLE " + table + " ADD COLUMN " + d.quote.ident(c.name) + " " + d.typeName(c.kind)
 				if _, err := db.ExecContext(ctx, stmt); err != nil {
 					return err
 				}
@@ -196,11 +210,11 @@ func addColumnsMigration(
 // water, thermal); only the reading column name differs.
 func subdeviceColumns(readingCol string) []column {
 	return []column{
-		{name: "ts", kind: kindTimestamp, notNull: true},
+		{name: schemastore.ColumnTime, kind: kindTimestamp, notNull: true},
 		{name: "received_at", kind: kindTimestamp, notNull: true},
 		{name: "channel", kind: kindInt, notNull: true},
 		{name: "device_type", kind: kindInt, notNull: true},
-		{name: colSerialNo, kind: kindShortText, notNull: true},
+		{name: schemastore.ColumnSerialNo, kind: kindShortText, notNull: true},
 		{name: readingCol, kind: kindDouble, notNull: true},
 	}
 }
@@ -213,25 +227,21 @@ func thermalColumns() []column { return subdeviceColumns("reading_gj") }
 
 func solarColumns() []column {
 	return []column{
-		{name: "ts", kind: kindTimestamp, notNull: true},
-		{name: "envoy_serial", kind: kindText, notNull: true},
+		{name: schemastore.ColumnTime, kind: kindTimestamp, notNull: true},
+		{name: schemastore.ColumnEnvoySerial, kind: kindText, notNull: true},
 		{name: "production_wh", kind: kindDouble, notNull: true},
 		{name: "watt", kind: kindDouble, notNull: true},
 		{name: "panel_count", kind: kindInt, notNull: true},
 	}
 }
 
-// solarInverterVersion is the solar schema version that adds the per-panel
-// electrical columns sourced from /ivp/pdm/device_data.
-const solarInverterVersion = 2
-
 // solarInverterColumnsV1 is the inverter table as created by migration version
 // 1. It must not change: version 2 adds the device_data columns on top of it.
 func solarInverterColumnsV1() []column {
 	return []column{
-		{name: "ts", kind: kindTimestamp, notNull: true},
-		{name: "envoy_serial", kind: kindText, notNull: true},
-		{name: "inverter_serial", kind: kindText, notNull: true},
+		{name: schemastore.ColumnTime, kind: kindTimestamp, notNull: true},
+		{name: schemastore.ColumnEnvoySerial, kind: kindText, notNull: true},
+		{name: schemastore.ColumnInverterSerial, kind: kindText, notNull: true},
 		{name: "channel_id", kind: kindInt},
 		{name: "operating", kind: kindBool},
 		{name: "communicating", kind: kindBool},
@@ -272,8 +282,8 @@ func solarInverterColumns() []column {
 
 func ducoBoxGeneralColumns() []column {
 	return []column{
-		{name: "ts", kind: kindTimestamp, notNull: true},
-		{name: "rf_home_id", kind: kindText},
+		{name: schemastore.ColumnTime, kind: kindTimestamp, notNull: true},
+		{name: schemastore.ColumnRFHomeID, kind: kindText},
 		{name: "exhaust_fan_speed", kind: kindInt},
 		{name: "supply_fan_speed", kind: kindInt},
 		{name: "exhaust_fan_pwm_percentage", kind: kindInt},
@@ -292,12 +302,12 @@ func ducoBoxGeneralColumns() []column {
 
 func ducoNodeIdentityColumns() []column {
 	return []column{
-		{name: "ts", kind: kindTimestamp, notNull: true},
-		{name: "node_id", kind: kindInt},
+		{name: schemastore.ColumnTime, kind: kindTimestamp, notNull: true},
+		{name: schemastore.ColumnNodeID, kind: kindInt},
 		{name: "location", kind: kindText},
 		{name: "device", kind: kindText},
 		{name: "connection_type", kind: kindText},
-		{name: colSerialNo, kind: kindText},
+		{name: schemastore.ColumnSerialNo, kind: kindText},
 		{name: "sw_version", kind: kindText},
 		{name: "mode", kind: kindText},
 		{name: "state", kind: kindText},

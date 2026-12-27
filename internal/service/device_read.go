@@ -3,6 +3,8 @@ package service
 import (
 	"errors"
 	"net"
+
+	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
 // deviceReadError separates device availability from sink or validation failures.
@@ -15,6 +17,9 @@ func transientDeviceRead(err error) bool {
 	var readErr deviceReadError
 	if !errors.As(err, &readErr) {
 		return false
+	}
+	if errors.Is(readErr.error, domain.ErrDeviceUnavailable) {
+		return true
 	}
 	var networkError net.Error
 	if errors.As(readErr.error, &networkError) && networkError.Timeout() {

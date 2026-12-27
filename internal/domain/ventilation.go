@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // ErrUnknownDevType is returned when the DucoBox reports a device type this
@@ -12,6 +13,7 @@ var ErrUnknownDevType = errors.New("unknown devtype")
 
 // DucoBoxStatus represents the status of the main DucoBox unit.
 type DucoBoxStatus struct {
+	ReadingTime    time.Time
 	EnergyCalib    EnergyCalib
 	EnergyFan      EnergyFan
 	EnergyInfo     EnergyInfo
@@ -79,25 +81,26 @@ type WeatherStation struct {
 
 // BaseDucoNodeStatus contains common fields for different node types.
 type BaseDucoNodeStatus struct {
-	Node      int
-	DevType   string
-	SubType   int
-	Netw      string
-	Addr      int
-	Sub       int
-	Prnt      int
-	Asso      int
-	Location  string
-	State     string
-	Cntdwn    int
-	Mode      string
-	Ovrl      int
-	Snsr      int
-	Cerr      int
-	Swversion string
-	Serialnb  string
-	Show      int
-	Link      int
+	ReadingTime time.Time
+	Node        int
+	DevType     string
+	SubType     int
+	Netw        string
+	Addr        int
+	Sub         int
+	Prnt        int
+	Asso        int
+	Location    string
+	State       string
+	Cntdwn      int
+	Mode        string
+	Ovrl        int
+	Snsr        int
+	Cerr        int
+	Swversion   string
+	Serialnb    string
+	Show        int
+	Link        int
 }
 
 // NodeDevType returns the device type identifier, implementing DucoNodeStatus.

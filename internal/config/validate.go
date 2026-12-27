@@ -37,7 +37,7 @@ func Validate(cfg Config, sourceFilter string) []string {
 
 	noSourceEnabled := !cfg.Heat.Enabled &&
 		!cfg.Grid.Enabled &&
-		!cfg.Enphase.Enabled &&
+		!cfg.SolarSource().Enabled &&
 		!cfg.Ventilation.Enabled
 	if noSourceEnabled && sourceFilter == "" {
 		errs = append(
@@ -53,8 +53,13 @@ func Validate(cfg Config, sourceFilter string) []string {
 		))
 	}
 
+	if solar := cfg.SolarSource(); solar.Enabled && solar.Backfill && !cfg.QuestDB.Enabled {
+		errs = append(errs, "solar backfill enabled but only the QuestDB sink can store history")
+	}
+
 	errs = append(errs, sinkFieldErrors(cfg)...)
 	errs = append(errs, sourceFieldErrors(cfg)...)
+	errs = append(errs, tableNameErrors(cfg)...)
 
 	return errs
 }
@@ -160,9 +165,7 @@ func sourceFieldErrors(cfg Config) []string {
 		))
 	}
 	errs = append(errs, gridExtrasFieldErrors(cfg.Grid)...)
-	if cfg.Enphase.Enabled {
-		errs = append(errs, enphaseFieldErrors(cfg.Enphase)...)
-	}
+	errs = append(errs, solarFieldErrors(cfg.SolarSources())...)
 	if cfg.Ventilation.Enabled && cfg.Ventilation.HostURL == "" {
 		errs = append(errs, "ventilation source enabled but HostURL is empty")
 	}
@@ -222,25 +225,6 @@ func gridExtrasFieldErrors(grid GridConfig) []string {
 	}
 	if grid.AuthenticationKey != "" && !isHexKey(grid.AuthenticationKey) {
 		errs = append(errs, "Grid.AuthenticationKey must be 32 hexadecimal characters (128-bit key)")
-	}
-	return errs
-}
-
-// enphaseFieldErrors checks the fields required to talk to an Enphase Envoy
-// gateway. Called only when Enphase.Enabled is true.
-func enphaseFieldErrors(cfg EnphaseConfig) []string {
-	var errs []string
-	if cfg.EnvoyURL == "" {
-		errs = append(errs, "solar (enphase) source enabled but EnvoyURL is empty")
-	}
-	if cfg.User == "" {
-		errs = append(errs, "solar (enphase) source enabled but User is empty")
-	}
-	if cfg.Password == "" {
-		errs = append(errs, "solar (enphase) source enabled but Password is empty")
-	}
-	if cfg.Serial == "" {
-		errs = append(errs, "solar (enphase) source enabled but Serial is empty")
 	}
 	return errs
 }

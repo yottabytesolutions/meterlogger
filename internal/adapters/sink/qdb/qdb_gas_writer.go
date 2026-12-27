@@ -18,7 +18,11 @@ type QuestDBGasWriter struct {
 }
 
 // NewQuestDBGasWriter creates a gas reading writer for the given measurement.
-func NewQuestDBGasWriter(client *DBClient, measurement string, logger *slog.Logger) *QuestDBGasWriter {
+func NewQuestDBGasWriter(
+	client *DBClient,
+	measurement string,
+	logger *slog.Logger,
+) *QuestDBGasWriter {
 	return &QuestDBGasWriter{
 		client:      client,
 		measurement: measurement,

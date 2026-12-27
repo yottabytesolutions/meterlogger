@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/yottabytesolutions/meterlogger/internal/adapters/schemastore"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
@@ -18,20 +19,21 @@ type ThermalStore struct {
 
 // NewThermalStore creates and migrates a ThermalStore.
 func NewThermalStore(ctx context.Context, db *DB, table string, logger *slog.Logger) (*ThermalStore, error) {
-	tables := []migrationTable{{name: table, columns: thermalColumns()}}
-	if err := migrate(ctx, db, "thermal", table, "create thermal table", tables, logger); err != nil {
+	def := tableDef{name: table, columns: thermalColumns(), device: schemastore.ColumnSerialNo}
+	err := migrate(ctx, db, "thermal", table, "create thermal table", []tableDef{def}, logger,
+		addKeyMigration(db, schemastore.SubdeviceKeyVersion, def))
+	if err != nil {
 		return nil, err
 	}
 	return &ThermalStore{
 		db:     db,
 		table:  table,
-		insert: insertSQL(db.dialect, table, thermalColumns()),
+		insert: insertSQL(db.dialect, def),
 		logger: logger,
 	}, nil
 }
 
-// StoreThermalReading inserts a thermal reading. Deduplication happens in the
-// service; the store writes what it is given.
+// StoreThermalReading stores a thermal reading.
 func (s *ThermalStore) StoreThermalReading(ctx context.Context, r domain.ThermalReading) error {
 	_, err := s.db.db.ExecContext(
 		ctx, s.insert,

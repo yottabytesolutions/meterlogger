@@ -1,5 +1,5 @@
 ARG GIT_SHA="no-sha"
-FROM --platform=$BUILDPLATFORM golang:1.27.4 AS build-env
+FROM --platform=$BUILDPLATFORM golang:1.27.5 AS build-env
 # Refresh the Debian trust store and remove eMudhra/emSign roots. The compromised
 # intermediates were also cross-signed by Sectigo's AAA Certificate Services, so
 # remove that trust anchor too: Go does not fetch CRLs or browser OneCRL updates.

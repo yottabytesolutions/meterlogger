@@ -21,6 +21,8 @@ when suppression is genuinely the right call and always include a short justific
   type runs. Config uses `Enabled: true` flags to document which sources exist.
 - **All enabled sinks receive every write concurrently** via `internal/adapters/sink/multisink/`.
   At least one sink must be enabled.
+- **Storing a reading is idempotent.** The time and device of a reading are the key of every table,
+  and the reader sets the time once. Leave duplicates to the database, not to state in a service.
 - **Fail-fast error handling.** On a non-recoverable error, send `SIGTERM` (via `processKiller()`)
   and return. Do not swallow errors and keep running.
 
@@ -30,7 +32,8 @@ For a SQL database that fits an existing wire protocol (Postgres- or MySQL-compa
 
 1. Add a dialect in `internal/adapters/sink/sqlsink/dialect.go` and a thin wrapper package
    `internal/adapters/sink/<name>/` with `common.go` (Config, DSN builder, driver import,
-   delegating constructors), modeled on `internal/adapters/sink/postgres/`.
+   delegating constructors), modeled on `internal/adapters/sink/postgres/`. The dialect names its
+   `keyModel`; the existing ones are in `sqlsink/key_*.go`.
 2. Register the connection in `internal/config/` (config struct, defaults, validation) and in
    `cmd/meterlogger/db.go` (`dbConnections` plus
    its `sql()`, `closers()`, `checkers()` methods and `initDBs`). The `source_*.go` files need
@@ -41,7 +44,8 @@ For a sink with its own storage model (like ClickHouse or QuestDB):
 1. Create `internal/adapters/sink/<name>/` implementing the repository interfaces
    (heat, grid, gas, solar, ventilation).
 2. Use `internal/adapters/schemastore/` for migrations (`NewSQLMigrator`,
-   `NewClickHouseMigrator`, or `NewTDEngineMigrator`).
+   `NewClickHouseMigrator`, or `NewTDEngineMigrator`). Make the time and device the key of every
+   table. The key columns and schema versions shared by the sinks are in `schemastore/schema.go`.
 3. Wire it in `cmd/meterlogger/sinks.go` (`buildSourceSinks`); the compiler forces every
    source to provide a constructor for it.
 
@@ -62,10 +66,29 @@ Follow the same pattern as existing sources (`gridmeter`, `enphase`, `serialmbus
 
 1. Define reader and repository interfaces in `internal/domain/`.
 2. Implement the reader in `internal/adapters/source/<name>/`.
-3. Implement store methods in each sink package.
+3. Implement store methods in each sink package, with the time and device as key. For QuestDB,
+   list the key symbols in `internal/adapters/sink/qdb/keys.go` and in `questDBTableKeys` in
+   `cmd/meterlogger/sinks.go`.
 4. Add a `multisink` wrapper in `internal/adapters/sink/multisink/`.
 5. Add its config section and validation in `internal/config/`, wire it in
    `cmd/meterlogger/source_<name>.go`, and register the `--source` flag value.
+
+## Adding a solar gateway
+
+All solar brands share the `solar` source, `domain.SolarReader` and the sinks. For a new brand:
+
+1. Implement `domain.SolarReader` in `internal/adapters/source/<name>/`. Declare what the gateway
+   measures in `SolarGateway.InverterMetrics`; sinks use that instead of checking the brand.
+2. Add its config section with a `solarSource()` method and list it in `SolarSources()` in
+   `internal/config/solar.go`.
+3. Add a case to `newSolarReaders` in `cmd/meterlogger/source_solar.go`. It returns the `live`
+   reader and, optionally, the `history` reader. A test fails if the case is missing.
+
+A gateway that remembers past production can also implement `domain.SolarHistoryReader`. Return it
+as `history` and set `Backfill` in its `solarSource()`. A sink stores that history by implementing
+`domain.SolarHistoryRepository`; only QuestDB does.
+
+Do not check for a brand anywhere else.
 
 ## Code style
 

@@ -49,6 +49,7 @@ type Config struct {
 	FlushInterval time.Duration
 	HTTPServer    HTTPServerConfig
 	Enphase       EnphaseConfig
+	APsystems     APsystemsConfig
 	Heat          HeatConfig
 	Grid          GridConfig
 	QuestDB       QuestDBConfig
@@ -97,7 +98,9 @@ type HTTPServerConfig struct {
 	LivenessFailureThreshold time.Duration
 }
 
-// EnphaseConfig configures the Enphase Envoy solar reader.
+// EnphaseConfig configures the Enphase Envoy solar reader. The Envoy has no
+// history to copy: Backfill exists so that validation can reject it instead of
+// ignoring the key.
 type EnphaseConfig struct {
 	Enabled        bool
 	Measurement    string
@@ -106,6 +109,18 @@ type EnphaseConfig struct {
 	Serial         string
 	EnvoyURL       string
 	ScrapeInterval time.Duration
+	Backfill       bool
+}
+
+// APsystemsConfig configures the APsystems ECU solar reader. It is an
+// alternative to Enphase: both feed the solar source, so only one can be
+// enabled per process. Backfill copies the history the ECU remembers.
+type APsystemsConfig struct {
+	Enabled        bool
+	Measurement    string
+	ECUURL         string
+	ScrapeInterval time.Duration
+	Backfill       bool
 }
 
 // HeatConfig configures the heat meter reader. Reader selects the physical
@@ -201,6 +216,7 @@ type QuestDBConfig struct {
 	Enabled  bool
 	Host     string
 	Port     int
+	HTTPPort int
 	User     string
 	Password string
 

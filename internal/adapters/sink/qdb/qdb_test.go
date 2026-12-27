@@ -109,7 +109,7 @@ func newTestDBClientWith(sender qdbclient.LineSender) *DBClient {
 }
 
 func newTestDBClientBuffered(sender qdbclient.LineSender, maxBufferBytes int) *DBClient {
-	cfg := Config{Host: "questdb.test", Port: 9009, MaxBufferBytes: maxBufferBytes}
+	cfg := Config{Host: "127.0.0.1", Port: 9009, MaxBufferBytes: maxBufferBytes}
 	return &DBClient{
 		cfg:            cfg,
 		logger:         testLogger(),
@@ -250,20 +250,20 @@ func TestNewQuestDbSolarWriter(t *testing.T) {
 	}
 }
 
-func TestSolarWriter_StoreEnvoySolarData_NoInverters(t *testing.T) {
+func TestSolarWriter_StoreSolarData_NoInverters(t *testing.T) {
 	client, sender := newTestDBClient()
 	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
 	ts := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
-	data := domain.EnvoySolarData{
-		EnvoySerial:  "12345",
+	data := domain.SolarData{
+		Gateway:      domain.SolarGateway{Serial: "12345"},
 		ProductionWh: 1000.5,
 		Watt:         250.0,
 		PanelCount:   10,
 		ReadingTime:  ts,
 		Inverters:    []domain.InverterDetails{},
 	}
-	if err := writer.StoreEnvoySolarData(context.Background(), data); err != nil {
-		t.Fatalf("StoreEnvoySolarData() unexpected error: %v", err)
+	if err := writer.StoreSolarData(context.Background(), data); err != nil {
+		t.Fatalf("StoreSolarData() unexpected error: %v", err)
 	}
 
 	row := requireRows(t, sender, 1)[0]
@@ -275,13 +275,13 @@ func TestSolarWriter_StoreEnvoySolarData_NoInverters(t *testing.T) {
 	assertAt(t, row, ts)
 }
 
-func TestSolarWriter_StoreEnvoySolarData_WithInverters(t *testing.T) {
+func TestSolarWriter_StoreSolarData_WithInverters(t *testing.T) {
 	client, sender := newTestDBClient()
 	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
 	readingTime := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	reportTime := time.Date(2026, 7, 1, 11, 59, 0, 0, time.UTC)
-	data := domain.EnvoySolarData{
-		EnvoySerial:  "serial-1",
+	data := domain.SolarData{
+		Gateway:      domain.SolarGateway{Serial: "serial-1"},
 		ProductionWh: 5000.0,
 		Watt:         300.0,
 		PanelCount:   20,
@@ -301,8 +301,8 @@ func TestSolarWriter_StoreEnvoySolarData_WithInverters(t *testing.T) {
 			},
 		},
 	}
-	if err := writer.StoreEnvoySolarData(context.Background(), data); err != nil {
-		t.Fatalf("StoreEnvoySolarData() with inverters unexpected error: %v", err)
+	if err := writer.StoreSolarData(context.Background(), data); err != nil {
+		t.Fatalf("StoreSolarData() with inverters unexpected error: %v", err)
 	}
 
 	rows := requireRows(t, sender, 2)
@@ -663,19 +663,22 @@ func TestDucoQuestDBRepository_StoreBoxStatus(t *testing.T) {
 func TestDucoQuestDBRepository_StoreNodeData_RFSensor(t *testing.T) {
 	client, sender := newTestDBClient()
 	repo := NewDucoQuestDBRepository(client, "ventilation", testLogger())
+	readingTime := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	node := domain.DucoRFSensorStatus{
-		Node:     3,
-		DevType:  "UCCO2",
-		Location: "living room",
-		Co2:      800.0,
-		Temp:     21.5,
-		Rh:       55.0,
+		ReadingTime: readingTime,
+		Node:        3,
+		DevType:     "UCCO2",
+		Location:    "living room",
+		Co2:         800.0,
+		Temp:        21.5,
+		Rh:          55.0,
 	}
 	if err := repo.StoreNodeData(context.Background(), node); err != nil {
 		t.Fatalf("StoreNodeData(RFSensor) unexpected error: %v", err)
 	}
 
 	row := requireRows(t, sender, 1)[0]
+	assertAt(t, row, readingTime)
 	assertTable(t, row, "ventilation_node")
 	assertSymbol(t, row, "node", "3")
 	assertSymbol(t, row, "device", "UCCO2")
@@ -688,18 +691,21 @@ func TestDucoQuestDBRepository_StoreNodeData_RFSensor(t *testing.T) {
 func TestDucoQuestDBRepository_StoreNodeData_BoxNode(t *testing.T) {
 	client, sender := newTestDBClient()
 	repo := NewDucoQuestDBRepository(client, "ventilation", testLogger())
+	readingTime := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	node := domain.DucoNodeBoxStatus{
-		Node:    1,
-		DevType: "BOX",
-		Trgt:    100,
-		Actl:    80,
-		Co2:     600.0,
+		ReadingTime: readingTime,
+		Node:        1,
+		DevType:     "BOX",
+		Trgt:        100,
+		Actl:        80,
+		Co2:         600.0,
 	}
 	if err := repo.StoreNodeData(context.Background(), node); err != nil {
 		t.Fatalf("StoreNodeData(BoxNode) unexpected error: %v", err)
 	}
 
 	row := requireRows(t, sender, 1)[0]
+	assertAt(t, row, readingTime)
 	assertTable(t, row, "ventilation_box_node")
 	assertSymbol(t, row, "node", "1")
 	assertSymbol(t, row, "device", "BOX")
@@ -711,17 +717,20 @@ func TestDucoQuestDBRepository_StoreNodeData_BoxNode(t *testing.T) {
 func TestDucoQuestDBRepository_StoreNodeData_Valve(t *testing.T) {
 	client, sender := newTestDBClient()
 	repo := NewDucoQuestDBRepository(client, "ventilation", testLogger())
+	readingTime := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	node := domain.DucoNodeBoxValveStatus{
-		Node:    2,
-		DevType: "VLV",
-		Trgt:    50,
-		Actl:    45,
+		ReadingTime: readingTime,
+		Node:        2,
+		DevType:     "VLV",
+		Trgt:        50,
+		Actl:        45,
 	}
 	if err := repo.StoreNodeData(context.Background(), node); err != nil {
 		t.Fatalf("StoreNodeData(Valve) unexpected error: %v", err)
 	}
 
 	row := requireRows(t, sender, 1)[0]
+	assertAt(t, row, readingTime)
 	assertTable(t, row, "ventilation_valve")
 	assertSymbol(t, row, "node", "2")
 	assertSymbol(t, row, "device", "VLV")
@@ -786,11 +795,11 @@ func (m *mockLineSenderWithCloseErr) Close(_ context.Context) error {
 	return errTest
 }
 
-func TestSolarWriter_StoreEnvoySolarData_WriteError(t *testing.T) {
+func TestSolarWriter_StoreSolarData_WriteError(t *testing.T) {
 	client := newTestDBClientWith(&mockLineSender{atErr: errTest})
 	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
-	data := domain.EnvoySolarData{
-		EnvoySerial:  "serial",
+	data := domain.SolarData{
+		Gateway:      domain.SolarGateway{Serial: "serial"},
 		ProductionWh: 1000.0,
 		Watt:         250.0,
 		PanelCount:   5,
@@ -798,8 +807,8 @@ func TestSolarWriter_StoreEnvoySolarData_WriteError(t *testing.T) {
 			{SerialNumber: "inv1", Chaneid: 1},
 		},
 	}
-	err := writer.StoreEnvoySolarData(context.Background(), data)
+	err := writer.StoreSolarData(context.Background(), data)
 	if err == nil {
-		t.Error("StoreEnvoySolarData should return error when sender fails")
+		t.Error("StoreSolarData should return error when sender fails")
 	}
 }
