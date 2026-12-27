@@ -101,9 +101,11 @@ jobs:
           go-version-file: go.mod
 
       - name: Create the TDEngine database
+        env:
+          TDENGINE_LOGIN: root:taosdata
         run: >-
           curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors
-          --user root:taosdata --data 'CREATE DATABASE IF NOT EXISTS meterlogger'
+          --user "$TDENGINE_LOGIN" --data 'CREATE DATABASE IF NOT EXISTS meterlogger'
           http://127.0.0.1:6041/rest/sql
 
       - name: Wait for QuestDB
