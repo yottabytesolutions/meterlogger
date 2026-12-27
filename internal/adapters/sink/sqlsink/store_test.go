@@ -2,13 +2,11 @@ package sqlsink_test
 
 import (
 	"context"
-	"log/slog"
 	"testing"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 
-	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/multisink"
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/sqlsink"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
@@ -340,7 +338,7 @@ func TestSolarStore_InsertArgs(t *testing.T) {
 			"", 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0, 0.0, 0, 0,
 		).
 		WillReturnResult(sqlmock.NewResult(1, 1))
-	if storeErr := solarRepository(store).StoreSolarData(context.Background(), data); storeErr != nil {
+	if storeErr := store.StoreSolarData(context.Background(), data); storeErr != nil {
 		t.Errorf("StoreSolarData: %v", storeErr)
 	}
 	if metErr := mock.ExpectationsWereMet(); metErr != nil {
@@ -366,7 +364,7 @@ func TestSolarStore_InverterErrorContinues(t *testing.T) {
 	mock.ExpectExec("INSERT INTO solar ").WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectExec("INSERT INTO solar_inverters").WillReturnError(errTest)
 	mock.ExpectExec("INSERT INTO solar_inverters").WillReturnResult(sqlmock.NewResult(1, 1))
-	if storeErr := solarRepository(store).StoreSolarData(context.Background(), data); storeErr == nil {
+	if storeErr := store.StoreSolarData(context.Background(), data); storeErr == nil {
 		t.Error("expected error, got nil")
 	}
 	if metErr := mock.ExpectationsWereMet(); metErr != nil {
@@ -540,9 +538,7 @@ func TestStore_ErrorPaths(t *testing.T) {
 			t.Fatalf("NewSolarStore: %v", err)
 		}
 		mock.ExpectExec("INSERT INTO solar").WillReturnError(errTest)
-		if storeErr := solarRepository(
-			store,
-		).StoreSolarData(context.Background(), domain.SolarData{}); storeErr == nil {
+		if storeErr := store.StoreSolarData(context.Background(), domain.SolarData{}); storeErr == nil {
 			t.Error("expected error, got nil")
 		}
 	})
@@ -583,8 +579,4 @@ func TestStores_FlushAndCloseAreNoOps(t *testing.T) {
 	if metErr := mock.ExpectationsWereMet(); metErr != nil {
 		t.Error(metErr)
 	}
-}
-
-func solarRepository(sink domain.SolarSink) *multisink.SolarRepository {
-	return multisink.NewSolarRepository([]domain.SolarSink{sink}, slog.New(slog.DiscardHandler))
 }

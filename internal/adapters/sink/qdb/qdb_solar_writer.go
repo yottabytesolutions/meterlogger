@@ -16,9 +16,8 @@ type SolarWriter struct {
 	logger *slog.Logger
 }
 
-// StoreSolarGateway implements domain.SolarSink.
-func (w *SolarWriter) StoreSolarGateway(ctx context.Context, data domain.SolarData) error {
-	return w.client.Write(ctx, func(ctx context.Context, sender qdbclient.LineSender) error {
+func (w *SolarWriter) StoreSolarData(ctx context.Context, data domain.SolarData) error {
+	err := w.client.Write(ctx, func(ctx context.Context, sender qdbclient.LineSender) error {
 		return sender.Table(w.table).
 			Symbol("EnvoySerialNumber", data.Gateway.Serial).
 			Float64Column("ProductionWattHours", data.ProductionWh).
@@ -26,16 +25,24 @@ func (w *SolarWriter) StoreSolarGateway(ctx context.Context, data domain.SolarDa
 			Int64Column("PanelCount", int64(data.PanelCount)).
 			At(ctx, data.ReadingTime)
 	})
+	if err != nil {
+		w.logger.ErrorContext(ctx, "error writing data", slog.Any("error", err))
+	}
+
+	for _, inverter := range data.Inverters {
+		inverterErr := w.storeInverter(ctx, data.Gateway.Serial, inverter)
+		if inverterErr != nil {
+			w.logger.ErrorContext(ctx, "error writing inverter data", slog.Any("error", inverterErr))
+		}
+	}
+	return err
 }
 
-// StoreInverter implements domain.SolarSink.
-func (w *SolarWriter) StoreInverter(
-	ctx context.Context, gateway domain.SolarGateway, inverter domain.InverterDetails,
-) error {
+func (w *SolarWriter) storeInverter(ctx context.Context, envoySerial string, inverter domain.InverterDetails) error {
 	return w.client.Write(ctx, func(ctx context.Context, sender qdbclient.LineSender) error {
 		return sender.Table(w.table+"_inverters").
 			Symbol("InverterSerialNumber", inverter.SerialNumber).
-			StringColumn("EnvoySerialNumber", gateway.Serial).
+			StringColumn("EnvoySerialNumber", envoySerial).
 			Int64Column("ChannelID", int64(inverter.Chaneid)).
 			BoolColumn("Operating", inverter.Operating).
 			BoolColumn("Communicating", inverter.Communicating).

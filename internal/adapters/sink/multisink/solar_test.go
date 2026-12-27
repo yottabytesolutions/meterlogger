@@ -1,3 +1,4 @@
+//nolint:dupl // solar and thermal fan-out tests share the same shape but cover distinct domain types
 package multisink_test
 
 import (
@@ -17,26 +18,11 @@ type mockSolarSink struct {
 	stored   int
 	flushed  int
 	closed   int
-
-	brokenInverter string
-	inverters      []string
 }
 
-var errInverter = errors.New("inverter rejected")
-
-func (m *mockSolarSink) StoreSolarGateway(_ context.Context, _ domain.SolarData) error {
+func (m *mockSolarSink) StoreSolarData(_ context.Context, _ domain.SolarData) error {
 	m.stored++
 	return m.storeErr
-}
-
-func (m *mockSolarSink) StoreInverter(
-	_ context.Context, _ domain.SolarGateway, inverter domain.InverterDetails,
-) error {
-	if m.brokenInverter != "" && inverter.SerialNumber == m.brokenInverter {
-		return errInverter
-	}
-	m.inverters = append(m.inverters, inverter.SerialNumber)
-	return nil
 }
 
 func (m *mockSolarSink) Flush(_ context.Context) error {
@@ -52,7 +38,7 @@ func (m *mockSolarSink) Close() error {
 func TestSolarRepository_StoreSolarData_AllSucceed(t *testing.T) {
 	s1 := &mockSolarSink{}
 	s2 := &mockSolarSink{}
-	repo := multisink.NewSolarRepository([]domain.SolarSink{s1, s2}, testLogger())
+	repo := multisink.NewSolarRepository([]domain.SolarRepository{s1, s2}, testLogger())
 
 	data := domain.SolarData{ReadingTime: time.Now()}
 	if err := repo.StoreSolarData(context.Background(), data); err != nil {
@@ -66,7 +52,7 @@ func TestSolarRepository_StoreSolarData_AllSucceed(t *testing.T) {
 func TestSolarRepository_StoreSolarData_OneFails(t *testing.T) {
 	s1 := &mockSolarSink{storeErr: errors.New("solar error")}
 	s2 := &mockSolarSink{}
-	repo := multisink.NewSolarRepository([]domain.SolarSink{s1, s2}, testLogger())
+	repo := multisink.NewSolarRepository([]domain.SolarRepository{s1, s2}, testLogger())
 
 	err := repo.StoreSolarData(context.Background(), domain.SolarData{})
 	if err == nil {
@@ -80,7 +66,7 @@ func TestSolarRepository_StoreSolarData_OneFails(t *testing.T) {
 func TestSolarRepository_Flush(t *testing.T) {
 	s1 := &mockSolarSink{}
 	s2 := &mockSolarSink{}
-	repo := multisink.NewSolarRepository([]domain.SolarSink{s1, s2}, testLogger())
+	repo := multisink.NewSolarRepository([]domain.SolarRepository{s1, s2}, testLogger())
 	if err := repo.Flush(context.Background()); err != nil {
 		t.Errorf("Flush: %v", err)
 	}
@@ -92,7 +78,7 @@ func TestSolarRepository_Flush(t *testing.T) {
 func TestSolarRepository_Close(t *testing.T) {
 	s1 := &mockSolarSink{}
 	s2 := &mockSolarSink{}
-	repo := multisink.NewSolarRepository([]domain.SolarSink{s1, s2}, testLogger())
+	repo := multisink.NewSolarRepository([]domain.SolarRepository{s1, s2}, testLogger())
 	if err := repo.Close(); err != nil {
 		t.Errorf("Close: %v", err)
 	}
@@ -107,5 +93,5 @@ func TestSolarRepository_Panic_EmptySinks(t *testing.T) {
 			t.Error("expected panic for empty sinks")
 		}
 	}()
-	multisink.NewSolarRepository([]domain.SolarSink{}, testLogger())
+	multisink.NewSolarRepository([]domain.SolarRepository{}, testLogger())
 }

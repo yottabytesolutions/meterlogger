@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"testing/synctest"
@@ -15,10 +16,14 @@ func (m *mockSolarReader) set(data domain.SolarData, err error) {
 	m.data, m.readErr = data, err
 }
 
-func (m *mockSolarRepo) snapshots() int {
+func (m *mockSolarRepo) counts() (int, int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return len(m.stored)
+	inverters := 0
+	for _, data := range m.stored {
+		inverters += len(data.Inverters)
+	}
+	return len(m.stored), inverters
 }
 
 func replaceProcessKiller(t *testing.T, killer func()) {
@@ -37,14 +42,14 @@ func TestSolarLoggingService_SurvivesDayLongOutage(t *testing.T) {
 		go svc.Start(t.Context())
 
 		time.Sleep(24*time.Hour + time.Second)
-		if snapshots := repo.snapshots(); snapshots != 0 {
+		if snapshots, _ := repo.counts(); snapshots != 0 {
 			t.Fatalf("stored %d snapshots during the outage, want none", snapshots)
 		}
 
-		reader.set(domain.SolarData{}, nil)
+		reader.set(domain.SolarData{Inverters: []domain.InverterDetails{inv("a", time.Now())}}, nil)
 		time.Sleep(10 * time.Minute)
-		if snapshots := repo.snapshots(); snapshots != 10 {
-			t.Errorf("stored %d snapshots, want 10", snapshots)
+		if snapshots, inverters := repo.counts(); snapshots != 10 || inverters != 1 {
+			t.Errorf("stored %d snapshots and %d inverter rows, want 10 and 1", snapshots, inverters)
 		}
 	})
 }
@@ -63,4 +68,24 @@ func TestSolarLoggingService_TerminatesOnUnusableData(t *testing.T) {
 			t.Errorf("terminated after %s, want %d polls", elapsed, maxConsecutiveErrors)
 		}
 	})
+}
+
+func TestSolarLoggingService_RestartWritesEachReportOnce(t *testing.T) {
+	reader := &mockSolarReader{data: domain.SolarData{
+		Inverters: []domain.InverterDetails{inv("a", time.Now()), inv("b", time.Now())},
+	}}
+	for range 3 {
+		synctest.Test(t, func(t *testing.T) {
+			repo := &mockSolarRepo{}
+			ctx, cancel := context.WithCancel(t.Context())
+			go NewSolarLoggingService(reader, repo, time.Minute, time.Hour, testLogger()).Start(ctx)
+
+			time.Sleep(5*time.Minute + time.Second)
+			cancel()
+			synctest.Wait()
+			if snapshots, inverters := repo.counts(); snapshots != 5 || inverters != 2 {
+				t.Errorf("stored %d snapshots and %d inverter rows, want 5 and 2", snapshots, inverters)
+			}
+		})
+	}
 }

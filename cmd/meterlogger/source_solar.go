@@ -25,19 +25,19 @@ func buildSolarSinks(
 	ctx context.Context, l *slog.Logger,
 	healthSrv *healthserver.Server,
 	dbs dbConnections,
-) []domain.SolarSink {
+) []domain.SolarRepository {
 	source := cfg.SolarSource()
 	return buildSourceSinks(ctx, l, healthSrv, dbs, source.Measurement,
-		func(c *qdb.DBClient, m string, l *slog.Logger) domain.SolarSink {
+		func(c *qdb.DBClient, m string, l *slog.Logger) domain.SolarRepository {
 			return qdb.NewQuestDBSolarWriter(c, m, l)
 		},
-		func(c *mqtt.Client, m string, l *slog.Logger) domain.SolarSink {
+		func(c *mqtt.Client, m string, l *slog.Logger) domain.SolarRepository {
 			return mqtt.NewSolarWriter(c, m, source.ScrapeInterval, l)
 		},
-		func(ctx context.Context, db *sqlsink.DB, m string, l *slog.Logger) (domain.SolarSink, error) {
+		func(ctx context.Context, db *sqlsink.DB, m string, l *slog.Logger) (domain.SolarRepository, error) {
 			return sqlsink.NewSolarStore(ctx, db, m, l)
 		},
-		func(ctx context.Context, db *clickhouse.DB, m string, l *slog.Logger) (domain.SolarSink, error) {
+		func(ctx context.Context, db *clickhouse.DB, m string, l *slog.Logger) (domain.SolarRepository, error) {
 			return clickhouse.NewSolarStore(ctx, db, m, l)
 		},
 	)

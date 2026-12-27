@@ -8,7 +8,7 @@ import (
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
-// SolarStore implements domain.SolarSink.
+// SolarStore implements domain.SolarRepository.
 type SolarStore struct {
 	db             *DB
 	table          string
@@ -41,8 +41,8 @@ func NewSolarStore(ctx context.Context, db *DB, table string, logger *slog.Logge
 	}, nil
 }
 
-// StoreSolarGateway implements domain.SolarSink.
-func (s *SolarStore) StoreSolarGateway(ctx context.Context, d domain.SolarData) error {
+// StoreSolarData inserts solar data and inverter details.
+func (s *SolarStore) StoreSolarData(ctx context.Context, d domain.SolarData) error {
 	_, err := s.db.db.ExecContext(
 		ctx, s.insert,
 		d.ReadingTime, d.Gateway.Serial, d.ProductionWh, d.Watt, d.PanelCount,
@@ -50,27 +50,26 @@ func (s *SolarStore) StoreSolarGateway(ctx context.Context, d domain.SolarData) 
 	if err != nil {
 		s.logger.ErrorContext(ctx, s.db.dialect.name+": store solar failed",
 			slog.String("table", s.table), slog.Any("error", err))
+		return err
 	}
-	return err
-}
 
-// StoreInverter implements domain.SolarSink.
-func (s *SolarStore) StoreInverter(
-	ctx context.Context, gateway domain.SolarGateway, inv domain.InverterDetails,
-) error {
-	_, err := s.db.db.ExecContext(
-		ctx, s.insertInverter,
-		inv.ReportTime, gateway.Serial, inv.SerialNumber, inv.Chaneid,
-		inv.Operating, inv.Communicating, inv.Producing,
-		inv.Phase, inv.LastReportedWatts, inv.MaxReportWatts,
-		strings.Join(inv.DeviceStatus, ","),
-		inv.DCVoltage, inv.DCCurrent, inv.ACVoltage, inv.ACCurrent, inv.ACFrequency,
-		inv.TemperatureC, inv.LeadingVArs, inv.LaggingVArs,
-		inv.WhToday, inv.WhYesterday, inv.WhWeek, inv.WhLifetime,
-		inv.RSSI, inv.ISSI,
-	)
-	if err != nil {
-		s.logger.ErrorContext(ctx, s.db.dialect.name+": store inverter failed", slog.Any("error", err))
+	for _, inv := range d.Inverters {
+		_, invErr := s.db.db.ExecContext(
+			ctx, s.insertInverter,
+			inv.ReportTime, d.Gateway.Serial, inv.SerialNumber, inv.Chaneid,
+			inv.Operating, inv.Communicating, inv.Producing,
+			inv.Phase, inv.LastReportedWatts, inv.MaxReportWatts,
+			strings.Join(inv.DeviceStatus, ","),
+			inv.DCVoltage, inv.DCCurrent, inv.ACVoltage, inv.ACCurrent, inv.ACFrequency,
+			inv.TemperatureC, inv.LeadingVArs, inv.LaggingVArs,
+			inv.WhToday, inv.WhYesterday, inv.WhWeek, inv.WhLifetime,
+			inv.RSSI, inv.ISSI,
+		)
+		if invErr != nil {
+			s.logger.ErrorContext(ctx, s.db.dialect.name+": store inverter failed", slog.Any("error", invErr))
+			// Continue storing other inverters; report last error.
+			err = invErr
+		}
 	}
 	return err
 }

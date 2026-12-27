@@ -80,20 +80,9 @@ type InverterDetails struct {
 	ISSI int
 }
 
-// SolarRepository stores solar snapshots. The same inverter report can be in
-// many snapshots; it is stored once.
+// SolarRepository writes solar gateway snapshots to a storage backend.
 type SolarRepository interface {
 	StoreSolarData(ctx context.Context, data SolarData) error
-	Flush(ctx context.Context) error
-	Close() error
-}
-
-// SolarSink is one storage backend for solar readings. It stores a single row
-// per call, so that an error concerns exactly that row.
-type SolarSink interface {
-	// StoreSolarGateway stores the totals of the snapshot, not its Inverters.
-	StoreSolarGateway(ctx context.Context, data SolarData) error
-	StoreInverter(ctx context.Context, gateway SolarGateway, inverter InverterDetails) error
 	Flush(ctx context.Context) error
 	Close() error
 }

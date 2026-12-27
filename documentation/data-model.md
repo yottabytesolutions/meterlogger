@@ -356,11 +356,11 @@ Written by `qdb_solar_writer.go`.
 ### solar_inverters (configurable base name + `_inverters`)
 
 One row per inverter per report. Microinverters report over powerline about
-every five minutes, staggered, so a row is stored only when a panel's report
-time advances, not on every poll. The row timestamp is the panel's report time.
-This is tracked per sink and per inverter: after a failure, a sink gets only the
-rows it lacks. The state is in memory and resets on restart, so the first poll
-after a restart may re-write each panel's current report once.
+every five minutes, staggered, so the solar service deduplicates on the panel
+report time: it stores a row only when a panel's report time advances, not on
+every poll. The row timestamp is the panel's report time. Dedup state is in
+memory and resets on restart, so the first poll after a restart may re-write
+each panel's current report once.
 
 | Column                 | Type      | Notes                                   |
 |------------------------|-----------|-----------------------------------------|

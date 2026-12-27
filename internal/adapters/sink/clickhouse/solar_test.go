@@ -3,14 +3,12 @@ package clickhouse_test
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"testing"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/clickhouse"
-	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/multisink"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
@@ -38,7 +36,7 @@ func TestSolarStore_StoreSolarData(t *testing.T) {
 			},
 		},
 	}
-	if writeErr := solarRepository(store).StoreSolarData(context.Background(), data); writeErr != nil {
+	if writeErr := store.StoreSolarData(context.Background(), data); writeErr != nil {
 		t.Errorf("StoreSolarData: %v", writeErr)
 	}
 
@@ -108,7 +106,7 @@ func TestSolarStore_InverterError(t *testing.T) {
 		t.Fatalf("NewSolarStore: %v", storeErr)
 	}
 
-	_ = solarRepository(store).StoreSolarData(
+	_ = store.StoreSolarData(
 		context.Background(), domain.SolarData{
 			ReadingTime: time.Now(),
 			Gateway:     domain.SolarGateway{Serial: "env1"},
@@ -157,7 +155,7 @@ func TestSolarStore_CloseFlushesPending(t *testing.T) {
 		t.Fatalf("NewSolarStore: %v", storeErr)
 	}
 
-	_ = solarRepository(store).StoreSolarData(context.Background(), domain.SolarData{ReadingTime: time.Now()})
+	_ = store.StoreSolarData(context.Background(), domain.SolarData{ReadingTime: time.Now()})
 
 	mock.ExpectBegin()
 	mock.ExpectPrepare("INSERT INTO solar")
@@ -170,8 +168,4 @@ func TestSolarStore_CloseFlushesPending(t *testing.T) {
 	if expectErr := mock.ExpectationsWereMet(); expectErr != nil {
 		t.Error(expectErr)
 	}
-}
-
-func solarRepository(sink domain.SolarSink) *multisink.SolarRepository {
-	return multisink.NewSolarRepository([]domain.SolarSink{sink}, slog.New(slog.DiscardHandler))
 }

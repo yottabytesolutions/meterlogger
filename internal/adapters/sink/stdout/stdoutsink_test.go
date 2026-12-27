@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/multisink"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
@@ -83,7 +82,7 @@ func TestStoreSolarData(t *testing.T) {
 		Watt:         250.0,
 		PanelCount:   10,
 	}
-	err := solarRepository(store).StoreSolarData(context.Background(), data)
+	err := store.StoreSolarData(context.Background(), data)
 	if err != nil {
 		t.Errorf("StoreSolarData() unexpected error: %v", err)
 	}
@@ -115,7 +114,7 @@ func TestStdoutStore_AllMethods(t *testing.T) {
 	if err := s.StoreThermalReading(ctx, domain.ThermalReading{CapturedAt: time.Now()}); err != nil {
 		t.Errorf("StoreThermalReading: %v", err)
 	}
-	if err := solarRepository(s).StoreSolarData(ctx, domain.SolarData{}); err != nil {
+	if err := s.StoreSolarData(ctx, domain.SolarData{}); err != nil {
 		t.Errorf("StoreSolarData: %v", err)
 	}
 	if err := s.StoreBoxStatus(ctx, domain.DucoBoxStatus{}); err != nil {
@@ -130,8 +129,4 @@ func TestStdoutStore_AllMethods(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Errorf("Close: %v", err)
 	}
-}
-
-func solarRepository(sink domain.SolarSink) *multisink.SolarRepository {
-	return multisink.NewSolarRepository([]domain.SolarSink{sink}, slog.New(slog.DiscardHandler))
 }

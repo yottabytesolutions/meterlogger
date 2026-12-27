@@ -12,7 +12,7 @@ import (
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
-// SolarStore implements domain.SolarSink for ClickHouse.
+// SolarStore implements domain.SolarRepository for ClickHouse.
 type SolarStore struct {
 	db     *DB
 	table  string
@@ -37,17 +37,12 @@ func NewSolarStore(ctx context.Context, db *DB, table string, logger *slog.Logge
 	return &SolarStore{db: db, table: table, logger: logger}, nil
 }
 
-// StoreSolarGateway buffers the gateway row until the next flush.
-func (s *SolarStore) StoreSolarGateway(ctx context.Context, d domain.SolarData) error {
+// StoreSolarData buffers solar data for ClickHouse.
+func (s *SolarStore) StoreSolarData(ctx context.Context, d domain.SolarData) error {
 	warnDropped(ctx, s.logger, s.table, s.main.add(d))
-	return nil
-}
-
-// StoreInverter buffers one inverter row until the next flush.
-func (s *SolarStore) StoreInverter(
-	ctx context.Context, gateway domain.SolarGateway, inv domain.InverterDetails,
-) error {
-	warnDropped(ctx, s.logger, s.table+"_inverters", s.invs.add(solarInverterRow{gateway.Serial, inv}))
+	for _, inv := range d.Inverters {
+		warnDropped(ctx, s.logger, s.table+"_inverters", s.invs.add(solarInverterRow{d.Gateway.Serial, inv}))
+	}
 	return nil
 }
 
