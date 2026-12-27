@@ -73,3 +73,17 @@ func TestSolarFieldErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestValidate_SolarBackfillNeedsQuestDB(t *testing.T) {
+	cfg := Config{APsystems: APsystemsConfig{
+		Enabled: true, Backfill: true, ECUURL: testECUURL, Measurement: "solar", ScrapeInterval: time.Minute,
+	}}
+	const problem = "solar backfill enabled but only the QuestDB sink can store history"
+	if !containsSubstring(Validate(cfg, ""), problem) {
+		t.Error("backfill without QuestDB passed validation")
+	}
+	cfg.QuestDB.Enabled = true
+	if containsSubstring(Validate(cfg, ""), problem) {
+		t.Error("backfill with QuestDB failed validation")
+	}
+}

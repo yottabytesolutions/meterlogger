@@ -30,6 +30,7 @@ QuestDB:
   Enabled: true
   Host: questdb
   Port: 9009
+  HTTPPort: 9000 # only used by the solar backfill
   User: admin
   Password: quest
   # Rows are held in memory while QuestDB is unreachable and replayed when it
@@ -225,8 +226,9 @@ Enphase:
 APsystems:
   Enabled: false
   Measurement: solar
-  ECUURL: http://192.168.1.50
+  ECUURL: http://ecu.example.lan
   ScrapeInterval: 1m # the ECU refreshes every 5 minutes; unchanged rows are skipped
+  Backfill: false # copy the history the ECU remembers to QuestDB
 
 # ── Ventilation (DucoBox HTTP API) ─────────────────────────
 Ventilation:

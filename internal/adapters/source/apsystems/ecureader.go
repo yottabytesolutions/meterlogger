@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
@@ -23,25 +24,29 @@ const (
 	wattHoursPerKWh = 1000
 )
 
-// ECUReader implements domain.SolarReader for an APsystems ECU.
+// ECUReader implements domain.SolarReader and domain.SolarHistoryReader for an
+// APsystems ECU. The ECU gets one request at a time.
 type ECUReader struct {
-	baseURL string
-	client  *http.Client
+	baseURL      string
+	client       *http.Client
+	historyPause time.Duration
+	inUse        sync.Mutex
 }
 
 // NewECUReader creates a reader for the ECU web interface at baseURL, for
 // example http://192.168.1.50.
 func NewECUReader(baseURL string) *ECUReader {
 	return &ECUReader{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		client:  &http.Client{Timeout: requestTimeout},
+		baseURL:      strings.TrimRight(baseURL, "/"),
+		client:       &http.Client{Timeout: requestTimeout},
+		historyPause: historyPause,
 	}
 }
 
 // ReadSolarData reads the system totals and the inverter table. The table is
 // empty after dark, which yields a snapshot without inverters.
 func (r *ECUReader) ReadSolarData(ctx context.Context) (domain.SolarData, error) {
-	homePage, err := r.fetch(ctx, homePath)
+	homePage, err := r.get(ctx, homePath)
 	if err != nil {
 		return domain.SolarData{}, err
 	}
@@ -50,7 +55,7 @@ func (r *ECUReader) ReadSolarData(ctx context.Context) (domain.SolarData, error)
 		return domain.SolarData{}, fmt.Errorf("parse %s: %w", homePath, err)
 	}
 
-	realtimePage, err := r.fetch(ctx, realtimePath)
+	realtimePage, err := r.get(ctx, realtimePath)
 	if err != nil {
 		return domain.SolarData{}, err
 	}
@@ -83,11 +88,21 @@ func gateway(ecuID string) domain.SolarGateway {
 	}
 }
 
-func (r *ECUReader) fetch(ctx context.Context, path string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.baseURL+path, nil)
+func (r *ECUReader) get(ctx context.Context, path string) ([]byte, error) {
+	return r.fetch(ctx, http.MethodGet, path, http.NoBody)
+}
+
+func (r *ECUReader) fetch(ctx context.Context, method, path string, form io.Reader) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, r.baseURL+path, form)
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+
+	r.inUse.Lock()
+	defer r.inUse.Unlock()
 	resp, err := r.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", domain.ErrDeviceUnavailable, err)
@@ -95,10 +110,10 @@ func (r *ECUReader) fetch(ctx context.Context, path string) ([]byte, error) {
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode >= http.StatusInternalServerError {
-		return nil, fmt.Errorf("%w: get %s: status %s", domain.ErrDeviceUnavailable, path, resp.Status)
+		return nil, fmt.Errorf("%w: %s %s: status %s", domain.ErrDeviceUnavailable, method, path, resp.Status)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("get %s: unexpected status %s", path, resp.Status)
+		return nil, fmt.Errorf("%s %s: unexpected status %s", method, path, resp.Status)
 	}
 	page, err := io.ReadAll(io.LimitReader(resp.Body, maxPageBytes))
 	if err != nil {

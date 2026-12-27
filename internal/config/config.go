@@ -111,12 +111,13 @@ type EnphaseConfig struct {
 
 // APsystemsConfig configures the APsystems ECU solar reader. It is an
 // alternative to Enphase: both feed the solar source, so only one can be
-// enabled per process.
+// enabled per process. Backfill copies the history the ECU remembers.
 type APsystemsConfig struct {
 	Enabled        bool
 	Measurement    string
 	ECUURL         string
 	ScrapeInterval time.Duration
+	Backfill       bool
 }
 
 // HeatConfig configures the heat meter reader. Reader selects the physical
@@ -212,6 +213,7 @@ type QuestDBConfig struct {
 	Enabled  bool
 	Host     string
 	Port     int
+	HTTPPort int
 	User     string
 	Password string
 

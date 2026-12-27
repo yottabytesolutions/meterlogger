@@ -77,6 +77,10 @@ All solar brands share the `solar` source, `domain.SolarReader` and the sinks. F
    `internal/config/solar.go`.
 3. Add a case to `newSolarReader` in `cmd/meterlogger/source_solar.go`. A test fails if it is missing.
 
+A gateway that remembers past production can also implement `domain.SolarHistoryReader` and set
+`Backfill` in its `solarSource()`. A sink stores that history by implementing
+`domain.SolarHistoryRepository`; only QuestDB does.
+
 Do not check for a brand anywhere else.
 
 ## Code style

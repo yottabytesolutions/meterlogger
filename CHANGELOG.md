@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   per-channel power, AC voltage, frequency and temperature, read from the ECU's local web
   interface. Verified on an ECU-3 with software V4.1. Configure it in the new `APsystems`
   section; it replaces `Enphase` in a process, the two cannot be combined.
+- `APsystems.Backfill` copies the history an ECU remembers to QuestDB: power every five
+  minutes and production per day, at startup and every night. It uses the QuestDB HTTP API on
+  the new `QuestDB.HTTPPort`. Off by default.
+- Live inverter sensors in Home Assistant expire after three missed reports, so they no longer
+  show their last value all night.
 
 ### Changed
 - `probe --source solar` prints the gateway serial as `Gateway.Serial` instead of
