@@ -106,7 +106,8 @@ docker compose up
 ```
 
 The container is a two-stage scratch build. It contains only `/meterlogger`,
-CA certificates, and a non-root user record. The `HEALTHCHECK` directive runs
+CA certificates, a non-root user record, and the state directory
+`/var/lib/meterlogger`. The `HEALTHCHECK` directive runs
 `meterlogger healthcheck`, which probes `/readyz`.
 
 See [documentation/deployment.md](documentation/deployment.md) for a full

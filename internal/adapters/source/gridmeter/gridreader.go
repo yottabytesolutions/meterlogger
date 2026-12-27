@@ -40,7 +40,7 @@ const (
 // loadGridMeterLocation loads the grid meter's timezone once and caches it,
 // instead of re-parsing tzdata on every telegram.
 //
-//nolint:gochecknoglobals // sync.OnceValues cache, same pattern as enphase's shared httpClient
+//nolint:gochecknoglobals // sync.OnceValues cache
 var loadGridMeterLocation = sync.OnceValues(func() (*time.Location, error) {
 	return time.LoadLocation(gridMeterTimezone)
 })

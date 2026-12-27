@@ -50,6 +50,12 @@ func TestSolarFieldErrors(t *testing.T) {
 		cfg.ECUURL = value
 		return Config{APsystems: cfg}
 	}
+	enphaseToken := enphase
+	enphaseToken.User, enphaseToken.Password, enphaseToken.Token = "", "", "t"
+	enphaseTokenAndFile := enphaseToken
+	enphaseTokenAndFile.TokenFile = "/var/lib/meterlogger/enphase.json"
+	enphaseLoginAndFile := enphase
+	enphaseLoginAndFile.TokenFile = enphaseTokenAndFile.TokenFile
 	enphaseBackfill := enphase
 	enphaseBackfill.Backfill = true
 	const noURL = "solar (apsystems) source enabled but ECUURL is not an http or https URL with a host"
@@ -60,11 +66,16 @@ func TestSolarFieldErrors(t *testing.T) {
 	}{
 		{"disabled sections are not checked", Config{}, nil},
 		{"enphase valid", Config{Enphase: enphase}, nil},
+		{"enphase with a token needs no login", Config{Enphase: enphaseToken}, nil},
+		{"enphase login with a token file", Config{Enphase: enphaseLoginAndFile}, nil},
+		{"enphase token with a token file", Config{Enphase: enphaseTokenAndFile}, []string{
+			"solar (enphase) source enabled but Token and TokenFile are both set; TokenFile is not used with Token",
+		}},
 		{"apsystems valid", Config{APsystems: apsystems}, nil},
 		{"enphase empty", Config{Enphase: EnphaseConfig{Enabled: true}}, []string{
 			"solar (enphase) source enabled but EnvoyURL is empty",
-			"solar (enphase) source enabled but User is empty",
-			"solar (enphase) source enabled but Password is empty",
+			"solar (enphase) source enabled but User is empty and no Token is set",
+			"solar (enphase) source enabled but Password is empty and no Token is set",
 			"solar (enphase) source enabled but Serial is empty",
 			"solar (enphase) source enabled but Measurement is empty",
 			"solar (enphase) source enabled but ScrapeInterval is not positive",

@@ -27,7 +27,13 @@ RUN --mount=type=cache,target=/go/pkg/mod \
         -ldflags="-s -w -X main.BuildDate=$(date -u '+%Y-%m-%dT%H:%M:%SZ') -X main.CommitSHA=${GIT_SHA}" \
         -o /out/meterlogger \
         ./cmd/meterlogger
-RUN addgroup --system apps && adduser --system --ingroup apps minion
+# Fixed ids: a mounted volume has to be owned by them.
+RUN addgroup --system --gid 102 apps && adduser --system --uid 100 --ingroup apps minion
+# The state directory of the image user. It holds Enphase.TokenFile. Its
+# parents stay root-owned and open, so that a container that runs as another
+# user can reach a volume mounted there.
+RUN install -d -m 0755 /rootfs/var/lib \
+    && install -d -o 100 -g 102 -m 0700 /rootfs/var/lib/meterlogger
 
 # --- Production Stage ---
 # scratch keeps Docker Scout's "no outdated/unapproved base images" policies
@@ -40,6 +46,7 @@ COPY --from=build-env /etc/group /etc/group
 COPY --from=build-env /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 
 COPY --from=build-env /out/meterlogger /meterlogger
+COPY --from=build-env /rootfs/ /
 
 USER minion
 

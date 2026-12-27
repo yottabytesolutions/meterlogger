@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
-
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
@@ -22,10 +20,7 @@ const (
 
 	testProductionTypeInverters = "inverters"
 	testDeviceTypePCU           = "PCU"
-	testEnvoyUser               = "user"
-	testEnvoyPass               = "pass"
-	testEnvoyURL                = "http://localhost"
-	testEnvoySerial             = "serial"
+	testBearer                  = "fake-token"
 	testInverterSerial          = "inv001"
 	testInvertersPath           = "/api/v1/production/inverters"
 	testEnvoySerialNo           = "serial123"
@@ -60,24 +55,6 @@ const testDeviceDataPayload = `{
 
 func testLogger() *slog.Logger {
 	return slog.New(slog.DiscardHandler)
-}
-
-// makeTestToken creates a JWT token with MapClaims (not StandardClaims)
-// so that ensureToken's type assertion fails and returns nil without network calls.
-func makeTestToken() *jwt.Token {
-	tokenStr := "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZXN0In0.signature" //nolint:gosec // G101: test token, not a real credential // gitleaks:allow
-	token, _, _ := new(jwt.Parser).ParseUnverified(tokenStr, jwt.MapClaims{})
-	return token
-}
-
-func TestNewEnvoyReader(t *testing.T) {
-	reader := NewEnvoyReader(
-		Config{EnvoyURL: testEnvoyURL, User: testEnvoyUser, Password: testEnvoyPass, Serial: testEnvoySerial},
-		testLogger(),
-	)
-	if reader == nil {
-		t.Error("NewEnvoyReader returned nil")
-	}
 }
 
 func TestUnmarshalInverterData_Valid(t *testing.T) {
@@ -259,20 +236,20 @@ func TestReadSolarData_Success(t *testing.T) {
 	)
 	defer server.Close()
 
-	// Replace httpClient with test client
-	originalClient := httpClient
-	httpClient = server.Client()
-	defer func() { httpClient = originalClient }()
+	reader := NewEnvoyReader(
+		Config{EnvoyURL: server.URL, Serial: testEnvoySerialNo},
+		&fakeTokens{token: testBearer},
+		testLogger(),
+	)
 
-	reader := &EnvoyReader{
-		cfg:    Config{EnvoyURL: server.URL, User: testEnvoyUser, Password: testEnvoyPass, Serial: testEnvoySerialNo},
-		logger: testLogger(),
-		token:  makeTestToken(),
-	}
-
+	tokens := &fakeTokens{token: testBearer}
+	reader.tokens = tokens
 	result, err := reader.ReadSolarData(context.Background())
 	if err != nil {
 		t.Fatalf("ReadSolarData() error: %v", err)
+	}
+	if tokens.accepted != 1 || len(tokens.rejected) != 0 {
+		t.Errorf("accepted = %d, rejected = %v, want one acceptance", tokens.accepted, tokens.rejected)
 	}
 
 	if result.PanelCount != 2 {
@@ -363,15 +340,11 @@ func TestReadSolarData_DeviceDataErrorDegrades(t *testing.T) {
 	)
 	defer server.Close()
 
-	originalClient := httpClient
-	httpClient = server.Client()
-	defer func() { httpClient = originalClient }()
-
-	reader := &EnvoyReader{
-		cfg:    Config{EnvoyURL: server.URL, Serial: testEnvoySerialNo},
-		logger: testLogger(),
-		token:  makeTestToken(),
-	}
+	reader := NewEnvoyReader(
+		Config{EnvoyURL: server.URL, Serial: testEnvoySerialNo},
+		&fakeTokens{token: testBearer},
+		testLogger(),
+	)
 
 	result, err := reader.ReadSolarData(context.Background())
 	if err != nil {
@@ -420,15 +393,7 @@ func TestReadSolarData_MissingInvertersProduction(t *testing.T) {
 	)
 	defer server.Close()
 
-	originalClient := httpClient
-	httpClient = server.Client()
-	defer func() { httpClient = originalClient }()
-
-	reader := &EnvoyReader{
-		cfg:    Config{EnvoyURL: server.URL},
-		logger: testLogger(),
-		token:  makeTestToken(),
-	}
+	reader := NewEnvoyReader(Config{EnvoyURL: server.URL}, &fakeTokens{token: testBearer}, testLogger())
 
 	_, err := reader.ReadSolarData(context.Background())
 	if err == nil {
@@ -446,15 +411,7 @@ func TestReadSolarData_MeterDataError(t *testing.T) {
 	)
 	defer server.Close()
 
-	originalClient := httpClient
-	httpClient = server.Client()
-	defer func() { httpClient = originalClient }()
-
-	reader := &EnvoyReader{
-		cfg:    Config{EnvoyURL: server.URL},
-		logger: testLogger(),
-		token:  makeTestToken(),
-	}
+	reader := NewEnvoyReader(Config{EnvoyURL: server.URL}, &fakeTokens{token: testBearer}, testLogger())
 
 	_, err := reader.ReadSolarData(context.Background())
 	if err == nil {
@@ -484,15 +441,7 @@ func TestReadSolarData_InventoryError(t *testing.T) {
 	)
 	defer server.Close()
 
-	originalClient := httpClient
-	httpClient = server.Client()
-	defer func() { httpClient = originalClient }()
-
-	reader := &EnvoyReader{
-		cfg:    Config{EnvoyURL: server.URL},
-		logger: testLogger(),
-		token:  makeTestToken(),
-	}
+	reader := NewEnvoyReader(Config{EnvoyURL: server.URL}, &fakeTokens{token: testBearer}, testLogger())
 
 	_, err := reader.ReadSolarData(context.Background())
 	if err == nil {
@@ -526,15 +475,7 @@ func TestReadSolarData_InverterDataError(t *testing.T) {
 	)
 	defer server.Close()
 
-	originalClient := httpClient
-	httpClient = server.Client()
-	defer func() { httpClient = originalClient }()
-
-	reader := &EnvoyReader{
-		cfg:    Config{EnvoyURL: server.URL},
-		logger: testLogger(),
-		token:  makeTestToken(),
-	}
+	reader := NewEnvoyReader(Config{EnvoyURL: server.URL}, &fakeTokens{token: testBearer}, testLogger())
 
 	_, err := reader.ReadSolarData(context.Background())
 	if err == nil {
@@ -542,41 +483,7 @@ func TestReadSolarData_InverterDataError(t *testing.T) {
 	}
 }
 
-func TestQueryEnvoy_InvalidJSON(t *testing.T) {
-	server := httptest.NewServer(
-		http.HandlerFunc(
-			func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusOK)
-				_, _ = fmt.Fprint(w, "not json")
-			},
-		),
-	)
-	defer server.Close()
-
-	originalClient := httpClient
-	httpClient = server.Client()
-	defer func() { httpClient = originalClient }()
-
-	// unmarshalInverterData will fail on "not json"
-	_, err := unmarshalInverterData([]byte("not json"))
-	if err == nil {
-		t.Error("should fail on invalid JSON")
-	}
-}
-
-func TestEnsureToken_WithExistingToken(t *testing.T) {
-	reader := &EnvoyReader{
-		cfg:    Config{EnvoyURL: testEnvoyURL},
-		logger: testLogger(),
-		token:  makeTestToken(),
-	}
-	err := reader.ensureToken(context.Background())
-	if err != nil {
-		t.Errorf("ensureToken() with existing MapClaims token should return nil: %v", err)
-	}
-}
-
-func TestQueryEnvoy_UnexpectedStatusCode(t *testing.T) {
+func TestGatewayGet_UnexpectedStatusCode(t *testing.T) {
 	server := httptest.NewServer(
 		http.HandlerFunc(
 			func(w http.ResponseWriter, _ *http.Request) {
@@ -587,28 +494,24 @@ func TestQueryEnvoy_UnexpectedStatusCode(t *testing.T) {
 	)
 	defer server.Close()
 
-	originalClient := httpClient
-	httpClient = server.Client()
-	defer func() { httpClient = originalClient }()
-
-	_, err := queryEnvoy(context.Background(), server.URL+"/test", "fake-token", testLogger())
+	_, err := newGateway(server.URL, testLogger()).get(context.Background(), "/test", "fake-token")
 	if err == nil {
-		t.Error("queryEnvoy() should return error for non-200 status")
+		t.Error("gateway.get() should return error for non-200 status")
 	}
 }
 
-func TestQueryEnvoy_ClassifiesUnavailability(t *testing.T) {
+func TestGatewayGet_ClassifiesUnavailability(t *testing.T) {
 	for code, unavailable := range map[int]bool{
 		http.StatusBadGateway:         true,
 		http.StatusServiceUnavailable: true,
-		http.StatusUnauthorized:       false,
+		http.StatusForbidden:          false,
 	} {
 		t.Run(http.StatusText(code), func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(code)
 			}))
 			defer server.Close()
-			_, err := queryEnvoy(t.Context(), server.URL, "token", testLogger())
+			_, err := newGateway(server.URL, testLogger()).get(t.Context(), "/test", "token")
 			if err == nil || errors.Is(err, domain.ErrDeviceUnavailable) != unavailable {
 				t.Errorf("error = %v, want unavailable = %v", err, unavailable)
 			}
@@ -616,7 +519,7 @@ func TestQueryEnvoy_ClassifiesUnavailability(t *testing.T) {
 	}
 }
 
-func TestQueryEnvoy_Success(t *testing.T) {
+func TestGatewayGet_Success(t *testing.T) {
 	expectedBody := []byte(`{"key": "value"}`)
 	server := httptest.NewServer(
 		http.HandlerFunc(
@@ -634,69 +537,90 @@ func TestQueryEnvoy_Success(t *testing.T) {
 	)
 	defer server.Close()
 
-	originalClient := httpClient
-	httpClient = server.Client()
-	defer func() { httpClient = originalClient }()
-
-	body, err := queryEnvoy(context.Background(), server.URL+"/test", "fake-token", testLogger())
+	body, err := newGateway(server.URL, testLogger()).get(context.Background(), "/test", "fake-token")
 	if err != nil {
-		t.Fatalf("queryEnvoy() error: %v", err)
+		t.Fatalf("gateway.get() error: %v", err)
 	}
 	if string(body) != string(expectedBody) {
-		t.Errorf("queryEnvoy() body = %q, want %q", body, expectedBody)
+		t.Errorf("gateway.get() body = %q, want %q", body, expectedBody)
 	}
 }
 
-func TestQueryEnvoy_InvalidURL(t *testing.T) {
+func TestGatewayGet_InvalidURL(t *testing.T) {
 	// A URL with a control character that http.NewRequest rejects
-	_, err := queryEnvoy(context.Background(), "http://host\x00/path", "token", testLogger())
+	_, err := newGateway("http://host\x00/path", testLogger()).get(context.Background(), "/test", "token")
 	if err == nil {
-		t.Error("queryEnvoy() should return error for invalid URL")
+		t.Error("gateway.get() should return error for invalid URL")
 	}
 }
 
-func TestQueryEnvoy_ConnectionRefused(t *testing.T) {
+func TestGatewayGet_ConnectionRefused(t *testing.T) {
 	// Create and immediately close a server to get a port that refuses connections
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}))
 	addr := server.URL
 	server.Close()
 
-	// Restore real httpClient for this test (server.Client() would not work on closed server)
-	_, err := queryEnvoy(context.Background(), addr+"/test", "token", testLogger())
+	_, err := newGateway(addr, testLogger()).get(context.Background(), "/test", "token")
 	if err == nil {
-		t.Error("queryEnvoy() should return error for refused connection")
+		t.Error("gateway.get() should return error for refused connection")
 	}
 }
 
-func TestEnsureToken_WithValidStandardClaims(t *testing.T) {
-	// Create a JWT with StandardClaims and a far-future expiry
-	// Base64url of {"alg":"HS256","typ":"JWT"}
-	header := "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
-	// Base64url of {"sub":"test","exp":9999999999}
-	payload := "eyJzdWIiOiJ0ZXN0IiwiZXhwIjo5OTk5OTk5OTk5fQ"
-	tokenStr := header + "." + payload + ".signature"
-
-	token, _, _ := new(jwt.Parser).ParseUnverified(tokenStr, &jwt.RegisteredClaims{})
-
-	reader := &EnvoyReader{
-		cfg:    Config{EnvoyURL: testEnvoyURL},
-		logger: testLogger(),
-		token:  token,
-	}
-	err := reader.ensureToken(context.Background())
-	if err != nil {
-		t.Errorf("ensureToken() with valid StandardClaims should not error: %v", err)
-	}
-}
-
-func TestQueryEnvoy_RejectsOversizedResponse(t *testing.T) {
+func TestGatewayGet_RejectsOversizedResponse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(make([]byte, maxEnvoyResponseBytes+1))
 	}))
 	defer server.Close()
 
-	_, err := queryEnvoy(t.Context(), server.URL, "token", testLogger())
+	_, err := newGateway(server.URL, testLogger()).get(t.Context(), "/test", "token")
 	if err == nil || errors.Is(err, domain.ErrDeviceUnavailable) {
 		t.Errorf("error = %v, want one that is not about availability", err)
+	}
+}
+
+func TestReadSolarData_ReportsTheTokenVerdict(t *testing.T) {
+	tests := []struct {
+		name            string
+		status          int
+		wantUnavailable bool
+		wantRejected    int
+	}{
+		{"rejected token", http.StatusUnauthorized, true, 1},
+		{"gateway fault", http.StatusBadGateway, true, 0},
+		{"unexpected answer", http.StatusForbidden, false, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+			}))
+			defer server.Close()
+			tokens := &fakeTokens{token: testBearer}
+
+			_, err := NewEnvoyReader(Config{EnvoyURL: server.URL}, tokens, testLogger()).ReadSolarData(t.Context())
+
+			if err == nil || errors.Is(err, domain.ErrDeviceUnavailable) != tt.wantUnavailable {
+				t.Errorf("error = %v, want unavailable = %t", err, tt.wantUnavailable)
+			}
+			if len(tokens.rejected) != tt.wantRejected || tokens.accepted != 0 {
+				t.Errorf("rejected = %v, accepted = %d, want %d rejections and no acceptance",
+					tokens.rejected, tokens.accepted, tt.wantRejected)
+			}
+		})
+	}
+}
+
+func TestReadSolarData_WithoutTokenLeavesTheGatewayAlone(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("the gateway was queried without a token")
+	}))
+	defer server.Close()
+	noToken := errors.New("no token")
+
+	_, err := NewEnvoyReader(Config{EnvoyURL: server.URL}, &fakeTokens{err: noToken}, testLogger()).
+		ReadSolarData(t.Context())
+
+	if !errors.Is(err, noToken) {
+		t.Errorf("error = %v, want the error of the token source", err)
 	}
 }

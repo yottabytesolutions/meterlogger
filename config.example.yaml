@@ -210,12 +210,20 @@ Grid:
 # panel reports roughly every 5 minutes, staggered across the array. Polling
 # faster than ~30s only re-reads stale values. EnvoyURL must be https on D8
 # firmware; the self-signed certificate is accepted automatically.
+#
+# The Envoy wants a token. Either let MeterLogger request it with User and
+# Password, or create one at https://entrez.enphaseenergy.com and set Token.
+# A requested token is kept in TokenFile, so that a restart does not log in
+# again: Enphase blocks an address that logs in too often. The directory of
+# TokenFile must be writable, or MeterLogger does not start.
 Enphase:
   Enabled: false
   Measurement: solar
   EnvoyURL: https://192.168.1.100
   User: owner@example.com
   Password: secret
+  # TokenFile: /var/lib/meterlogger/enphase-token.json # default
+  # Token: eyJ...        # replaces User and Password; Enphase is never contacted
   Serial: 122140012345 # Envoy gateway serial number
   ScrapeInterval: 5m
 

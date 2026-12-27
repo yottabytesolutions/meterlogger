@@ -239,3 +239,28 @@ func writeTempConfig(t *testing.T, content string) string {
 	}
 	return path
 }
+
+func TestLoad_EnphaseTokenFileDefault(t *testing.T) {
+	tests := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{"login without a token file", "Enphase:\n  User: u\n", DefaultEnphaseTokenFile},
+		{"login with a token file", "Enphase:\n  TokenFile: /state/token.json\n", "/state/token.json"},
+		{"configured token needs no file", "Enphase:\n  Token: t\n", ""},
+		{"configured token keeps a stray file visible", "Enphase:\n  Token: t\n  TokenFile: /x\n", "/x"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetViper(t)
+			cfg, err := Load(writeTempConfig(t, tt.yaml), testLogger())
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if cfg.Enphase.TokenFile != tt.want {
+				t.Errorf("Enphase.TokenFile = %q, want %q", cfg.Enphase.TokenFile, tt.want)
+			}
+		})
+	}
+}

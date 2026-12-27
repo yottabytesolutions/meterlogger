@@ -376,7 +376,8 @@ running MeterLogger.
 
 ### Authentication
 
-The Envoy uses JWT tokens. The token is obtained from Enphase cloud services:
+The Envoy accepts requests with a JWT only. With `Enphase.Token` the token comes from the
+configuration and Enphase is never contacted. Otherwise it is requested from the Enphase cloud:
 
 ```mermaid
 sequenceDiagram
@@ -387,8 +388,15 @@ sequenceDiagram
     E -->> R: session_id
     R ->> T: POST /tokens {session_id, serial_num, username}
     T -->> R: JWT token string
-    Note over R: parsed & cached (refreshed when <1 h remaining)
+    Note over R: kept in Enphase.TokenFile
 ```
+
+The token is used until 30 days before it expires, or its last quarter if it lives shorter than
+120 days, or until the Envoy answers with
+HTTP 401. Only then does the reader log in again, and the old token stays in use until the login
+succeeds. Enphase blocks an address that logs in too often, so logins are at least 1 minute
+apart, doubling up to 24 hours, and 6 hours after a blocked login. Redirects of the login are not followed. See
+[configuration.md](./configuration.md#solar-enphase) for the keys.
 
 The Envoy's TLS certificate is self-signed; TLS verification is disabled in the HTTP client.
 
@@ -418,7 +426,7 @@ sequenceDiagram
 
     loop every ScrapeInterval
         S ->> R: ReadSolarData()
-        R ->> R: ensureToken()
+        R ->> R: tokens.Token()
         R ->> Envoy: GET /production.json?details=1
         Envoy -->> R: production watts, lifetime Wh, panel count
         R ->> Envoy: GET /inventory.json

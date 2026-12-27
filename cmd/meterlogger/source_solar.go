@@ -51,20 +51,42 @@ type solarReaders struct {
 
 // newSolarReaders builds the readers for the named solar gateway. Shared by
 // runSolarMeter and the solar probe so both exercise the same wiring.
-func newSolarReaders(gateway string, l *slog.Logger) (solarReaders, error) {
+func newSolarReaders(ctx context.Context, gateway string, l *slog.Logger) (solarReaders, error) {
 	switch gateway {
 	case config.SolarEnphase:
-		return solarReaders{live: enphase.NewEnvoyReader(enphase.Config{
-			EnvoyURL: cfg.Enphase.EnvoyURL,
-			User:     cfg.Enphase.User,
-			Password: cfg.Enphase.Password,
-			Serial:   cfg.Enphase.Serial,
-		}, l)}, nil
+		reader, err := newEnphaseReader(ctx, l)
+		if err != nil {
+			return solarReaders{}, err
+		}
+		return solarReaders{live: reader}, nil
 	case config.SolarAPsystems:
 		ecu := apsystems.NewECUReader(cfg.APsystems.ECUURL, l)
 		return solarReaders{live: ecu, history: ecu}, nil
 	}
 	return solarReaders{}, fmt.Errorf("no reader for solar gateway %q", gateway)
+}
+
+// newEnphaseReader opens the token file, so an unusable Enphase.TokenFile
+// stops the start instead of the first login.
+func newEnphaseReader(ctx context.Context, l *slog.Logger) (*enphase.EnvoyReader, error) {
+	gateway := enphase.Config{EnvoyURL: cfg.Enphase.EnvoyURL, Serial: cfg.Enphase.Serial}
+	if cfg.Enphase.Token != "" {
+		token, err := enphase.NewConfiguredToken(ctx, cfg.Enphase.Token, l)
+		if err != nil {
+			return nil, err
+		}
+		return enphase.NewEnvoyReader(gateway, token, l), nil
+	}
+	tokens, err := enphase.OpenLoginTokens(ctx, enphase.LoginConfig{
+		User:      cfg.Enphase.User,
+		Password:  cfg.Enphase.Password,
+		Serial:    cfg.Enphase.Serial,
+		TokenFile: cfg.Enphase.TokenFile,
+	}, l)
+	if err != nil {
+		return nil, err
+	}
+	return enphase.NewEnvoyReader(gateway, tokens, l), nil
 }
 
 // runSolarBackfill returns when the context is cancelled. QuestDB is first
@@ -98,7 +120,7 @@ func runSolarMeter(
 	}()
 
 	source := cfg.SolarSource()
-	readers, err := newSolarReaders(source.Name, l)
+	readers, err := newSolarReaders(ctx, source.Name, l)
 	if err == nil && source.Backfill && readers.history == nil {
 		err = fmt.Errorf("solar gateway %s has no history to backfill", source.Name)
 	}

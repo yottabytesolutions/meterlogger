@@ -43,6 +43,9 @@ spec:
         app: meterlogger
         source: grid
     spec:
+      # The group of the image user. It makes the state volume writable.
+      securityContext:
+        fsGroup: 102
       containers:
         - name: meterlogger
           image: yottabyte/meterlogger:1.1.1
@@ -88,6 +91,9 @@ spec:
             - name: config
               mountPath: /config
               readOnly: true
+            # The solar source keeps the Enphase token file here.
+            - name: state
+              mountPath: /var/lib/meterlogger
             # Serial sources (heat, grid) need the device node in the container.
             # Network sources (solar, ventilation) do not; remove this mount.
             - name: serial
@@ -96,6 +102,10 @@ spec:
         - name: config
           configMap:
             name: meterlogger-config
+        # An emptyDir survives container restarts, not the replacement of the
+        # pod. Use a PersistentVolumeClaim to keep the Enphase token longer.
+        - name: state
+          emptyDir: {}
         # A plain hostPath mount places the device node in the container but
         # the kubelet does not whitelist it in the device cgroup, so opening
         # it fails unless the container runs privileged (securityContext:

@@ -13,6 +13,21 @@ const (
 	SolarAPsystems = "APsystems"
 )
 
+// DefaultEnphaseTokenFile is where the Docker image and the systemd unit
+// provide a writable directory.
+//
+//nolint:gosec // G101: a file path, not a credential
+const DefaultEnphaseTokenFile = "/var/lib/meterlogger/enphase-token.json"
+
+// withDefaultTokenFile is not a viper default: a configured Token needs no
+// file, and a TokenFile next to it must stay recognisable as a mistake.
+func (c EnphaseConfig) withDefaultTokenFile() EnphaseConfig {
+	if c.Token == "" && c.TokenFile == "" {
+		c.TokenFile = DefaultEnphaseTokenFile
+	}
+	return c
+}
+
 // SolarSource is the brand-independent view of one solar gateway section.
 // Everything outside the section itself works with this view, so a new brand
 // only has to provide one. Problems lists what keeps the section from working.
@@ -54,8 +69,12 @@ func (c EnphaseConfig) solarSource() SolarSource {
 		Backfill:       c.Backfill,
 		Problems: problems(
 			gatewayURL("EnvoyURL", c.EnvoyURL),
-			check{c.User == "", "User is empty"},
-			check{c.Password == "", "Password is empty"},
+			check{c.Token == "" && c.User == "", "User is empty and no Token is set"},
+			check{c.Token == "" && c.Password == "", "Password is empty and no Token is set"},
+			check{
+				c.Token != "" && c.TokenFile != "",
+				"Token and TokenFile are both set; TokenFile is not used with Token",
+			},
 			check{c.Serial == "", "Serial is empty"},
 			check{c.Measurement == "", "Measurement is empty"},
 			check{c.ScrapeInterval <= 0, "ScrapeInterval is not positive"},

@@ -6,6 +6,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.8.2] - 2026-12-27
+
+### Fixed
+- The Enphase reader no longer logs in at Enphase on every start and on every failed poll, which
+  made Enphase block the address (HTTP 406 on the login). Logins are at least 1 minute apart,
+  doubling up to 24 hours, and a `Retry-After` from Enphase is honoured. After HTTP 406 or 429 the
+  next login waits 6 hours, then 12, then 24. The count is cleared when a login has proven good for
+  24 hours, or until the refresh of a shorter token. A login whose first request found no
+  connection is not counted and is repeated after 5 minutes. No login is sent while the system
+  clock is before 2026. A login problem no longer terminates the process: it keeps polling and
+  `/readyz` reports the gateway as unavailable.
+- A token that the Envoy rejects with HTTP 401 is replaced by a new one, and stays in use until the
+  login succeeds. A 401 used to terminate the process after five polls.
+- The token is refreshed 30 days before it expires instead of in the last hour, and a failed
+  refresh keeps the current token in use until it expires. An owner token was observed to live 180
+  days. A token that lives shorter than 120 days is refreshed in the last quarter of its lifetime.
+- The Enphase login does not follow redirects, which would send the password again.
+- Errors of the Enphase login no longer quote the response body.
+
+### Added
+- `Enphase.TokenFile` keeps the gateway token and the login backoff across restarts, so a restart
+  does not log in at Enphase. Default `/var/lib/meterlogger/enphase-token.json`. Processes that
+  share the file take a lock on it and never log in at the same moment.
+- `Enphase.Token` takes a token created at entrez.enphaseenergy.com. With it Enphase is never
+  contacted, and `Enphase.User` and `Enphase.Password` are optional. In the last 30 days of the
+  token a warning is logged at startup and once a day.
+- The Docker image contains `/var/lib/meterlogger`, owned by the image user (uid 100, gid 102).
+  The systemd unit sets `StateDirectory=meterlogger`.
+
+### Changed
+- **Breaking change:** an Enphase source with `User` and `Password` writes its token file at
+  startup and does not start when that fails. Hosts without `/var/lib/meterlogger`, such as a bare
+  binary or a systemd unit from an earlier release, must create the directory for the service
+  user, add `StateDirectory=meterlogger`, or set `Enphase.TokenFile`. A container with a read-only
+  root filesystem needs a volume at `/var/lib/meterlogger`. Kubernetes needs a volume there in any
+  case: it creates a new container at every restart, so without one the token and the login waits
+  are lost each time. An `emptyDir` survives container restarts, a PersistentVolumeClaim also the
+  replacement of the pod.
+
 ## [1.8.1] - 2026-12-27
 
 ### Fixed
