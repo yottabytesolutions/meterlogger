@@ -11,9 +11,8 @@ import (
 )
 
 const (
-	backfillHour        = 1
-	backfillRetryDelay  = 10 * time.Minute
-	maxUnreadDaysInARow = 5
+	backfillHour       = 1
+	backfillRetryDelay = 10 * time.Minute
 )
 
 // SolarBackfillService copies the days a gateway remembers to a repository. The
@@ -83,11 +82,12 @@ func (s *SolarBackfillService) run(ctx context.Context) (domain.SolarHistory, er
 		slog.Float64("gateway_lifetime_wh", history.LifetimeWh),
 	)
 
-	run, err := s.copyDays(ctx, history, due)
+	run := backfillRun{source: s.source, store: s.store, logger: s.logger, history: history}
+	err = run.copyDays(ctx, due)
 	s.logger.InfoContext(ctx, "solar backfill stopped",
 		slog.Int("days_copied", run.copied),
-		slog.Int("days_unusable", run.unusable),
-		slog.Int("days_unread", run.unread),
+		slog.Int("days_failed", run.failed),
+		slog.Int("days_unread", len(run.unread)),
 		slog.Bool("finished", err == nil))
 	return history, err
 }
@@ -103,77 +103,4 @@ func (s *SolarBackfillService) readArchive(
 		return domain.SolarArchive{}, fmt.Errorf("read solar archive: %w", err)
 	}
 	return archive, nil
-}
-
-// backfillRun counts what happened to the days of one run.
-type backfillRun struct {
-	copied, unusable, unread int
-	unreadInARow             int
-}
-
-// copyDays lets no single day block the others. An unusable day is recorded
-// against that day. A day the gateway did not answer for is left for the next
-// run, which then comes soon; several of those in a row end this one. So does
-// any other error.
-func (s *SolarBackfillService) copyDays(
-	ctx context.Context, history domain.SolarHistory, days []domain.Date,
-) (backfillRun, error) {
-	var run backfillRun
-	for _, date := range days {
-		err := s.copyDay(ctx, history, date)
-		switch {
-		case err == nil:
-			run.copied++
-			run.unreadInARow = 0
-		case errors.Is(err, domain.ErrSolarDayUnusable):
-			run.unusable++
-			run.unreadInARow = 0
-			err = s.recordFailure(ctx, history, date, err)
-		case errors.Is(err, domain.ErrDeviceUnavailable):
-			run.unread++
-			run.unreadInARow++
-			s.logger.WarnContext(ctx, "solar backfill left a day for the next run",
-				slog.String("day", date.String()), slog.Any("error", err))
-			err = nil
-		}
-		if err != nil {
-			return run, err
-		}
-		if run.unreadInARow == maxUnreadDaysInARow {
-			break
-		}
-	}
-	if run.unread > 0 {
-		return run, fmt.Errorf("%d days not read: %w", run.unread, domain.ErrDeviceUnavailable)
-	}
-	return run, nil
-}
-
-func (s *SolarBackfillService) copyDay(ctx context.Context, history domain.SolarHistory, date domain.Date) error {
-	day, err := s.source.ReadSolarDay(ctx, date, history.Location)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", date, err)
-	}
-	err = withStoreTimeout(ctx, func(ctx context.Context) error {
-		return s.store.StoreSolarDay(ctx, history.GatewaySerial, history.Location, day)
-	})
-	if err != nil {
-		return fmt.Errorf("store %s: %w", date, err)
-	}
-	return nil
-}
-
-func (s *SolarBackfillService) recordFailure(
-	ctx context.Context, history domain.SolarHistory, date domain.Date, cause error,
-) error {
-	s.logger.WarnContext(ctx, "solar backfill skipped a day",
-		slog.String("day", date.String()), slog.Any("error", cause))
-	failure := domain.SolarCopyFailure{Date: date, Time: time.Now(), Reason: cause.Error()}
-	err := withStoreTimeout(ctx, func(ctx context.Context) error {
-		return s.store.RecordSolarCopyFailure(ctx, history.GatewaySerial, history.Location, failure)
-	})
-	if err != nil {
-		return fmt.Errorf("record failure of %s: %w", date, err)
-	}
-	return nil
 }

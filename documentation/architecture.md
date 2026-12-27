@@ -223,8 +223,8 @@ fails, the service sends `SIGTERM` to itself to trigger a clean shutdown.
 | Ventilation read/store error                | Logs error, sends `SIGTERM`, returns from service loop           |
 | Store error (heat/solar/grid)               | Logs error, sends `SIGTERM`, returns from service loop           |
 | Solar gateway unavailable                   | Keeps polling; `/readyz` fails after 5 polls in a row            |
-| Solar backfill: unusable day                | Skips the day, 7 attempts at most                                |
-| Solar backfill: gateway does not answer     | Retries after 10 minutes                                         |
+| Solar backfill: unusable or unreadable day  | Skips the day, 7 attempts at most                                |
+| Solar backfill: gateway answers for no day  | Retries after 10 minutes                                         |
 | Solar backfill: other error                 | Ends the run until the next night at 01:00                       |
 | Flush error                                 | Logs error, sends `SIGTERM`, returns from service loop           |
 | Context cancelled (SIGINT/SIGTERM)          | All services stop cleanly, QuestDB connection flushed and closed |
