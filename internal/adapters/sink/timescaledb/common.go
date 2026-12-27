@@ -6,11 +6,13 @@ package timescaledb
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"net"
 	"net/url"
 	"strconv"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib" // pgx as database/sql driver
 
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/sqlsink"
@@ -58,15 +60,27 @@ func buildDSN(cfg Config) string {
 	return u.String()
 }
 
+func dialect() sqlsink.Dialect {
+	return sqlsink.TimescaleDBDialect().WithErrorCode(sqlState)
+}
+
+// sqlState returns the SQLSTATE of an error that the server reported.
+func sqlState(err error) string {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return pgErr.Code
+	}
+	return ""
+}
+
 // New opens and pings a TimescaleDB connection.
 func New(ctx context.Context, cfg Config, logger *slog.Logger) (*DB, error) {
-	return sqlsink.Open(ctx, sqlsink.TimescaleDBDialect(), buildDSN(cfg), cfg.Host, cfg.Database, logger)
+	return sqlsink.Open(ctx, dialect(), buildDSN(cfg), cfg.Host, cfg.Database, logger)
 }
 
 // NewDBFromSQL wraps an existing *sql.DB. Used in tests. Pool tuning is
 // applied so the test surface mirrors production behaviour.
 func NewDBFromSQL(db *sql.DB, logger *slog.Logger) *DB {
-	return sqlsink.NewDBFromSQL(sqlsink.TimescaleDBDialect(), db, logger)
+	return sqlsink.NewDBFromSQL(dialect(), db, logger)
 }
 
 // NewHeatStore creates and migrates a HeatStore.

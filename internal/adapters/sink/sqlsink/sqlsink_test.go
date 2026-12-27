@@ -16,8 +16,9 @@ var errTest = errors.New("test error")
 const coalesceQuery = "SELECT COALESCE"
 
 const (
-	postgresPrefix = "postgres"
-	mysqlPrefix    = "mysql"
+	postgresPrefix  = "postgres"
+	mysqlPrefix     = "mysql"
+	timescalePrefix = "timescaledb"
 
 	colSerialNo = "serial_no"
 	colNodeID   = "node_id"
@@ -40,22 +41,36 @@ type dialectCase struct {
 }
 
 func postgresAddKey(table, device string) string {
-	return "CREATE UNIQUE INDEX ON " + table + ` \("ts", "` + device + `"\)`
+	return "CREATE UNIQUE INDEX IF NOT EXISTS " + table + "_key ON " + table + ` \("ts", "` + device + `"\)`
 }
 
 func mysqlAddKey(table, device string) string {
-	return "ALTER TABLE " + table + " ADD UNIQUE KEY \\(`ts`, `" + device + "`\\)"
+	return "ALTER TABLE " + table + " ADD UNIQUE KEY " + table + "_key \\(`ts`, `" + device + "`\\)"
+}
+
+// serverError stands in for the error type of a driver. Its value is the code
+// that the server reported.
+type serverError string
+
+func (e serverError) Error() string { return "server error " + string(e) }
+
+func serverErrorCode(err error) string {
+	reported, _ := errors.AsType[serverError](err)
+	return string(reported)
 }
 
 func dialectCases() []dialectCase {
 	return []dialectCase{
 		{
-			prefix: postgresPrefix, dialect: sqlsink.PostgresDialect(), versionQuery: coalesceQuery,
-			addKey: postgresAddKey,
+			prefix: postgresPrefix, dialect: sqlsink.PostgresDialect().WithErrorCode(serverErrorCode),
+			versionQuery: coalesceQuery, addKey: postgresAddKey,
 		},
-		{prefix: mysqlPrefix, dialect: sqlsink.MySQLDialect(), versionQuery: coalesceQuery, addKey: mysqlAddKey},
 		{
-			prefix: "timescaledb", dialect: sqlsink.TimescaleDBDialect(),
+			prefix: mysqlPrefix, dialect: sqlsink.MySQLDialect().WithErrorCode(serverErrorCode),
+			versionQuery: coalesceQuery, addKey: mysqlAddKey,
+		},
+		{
+			prefix: timescalePrefix, dialect: sqlsink.TimescaleDBDialect().WithErrorCode(serverErrorCode),
 			versionQuery: coalesceQuery, hypertable: true,
 			addKey: postgresAddKey,
 		},

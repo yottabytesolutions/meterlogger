@@ -2,7 +2,6 @@ package sqlsink_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -586,12 +585,17 @@ func TestStores_FlushAndCloseAreNoOps(t *testing.T) {
 	}
 }
 
+// TestSolarStore_ReplacesInverterReport also proves that the statement leaves
+// the key columns alone: the update starts at the first column outside the key.
 func TestSolarStore_ReplacesInverterReport(t *testing.T) {
+	const postgresUpsert = `ON CONFLICT \("ts", "inverter_serial"\) DO UPDATE SET ` +
+		`"envoy_serial" = EXCLUDED."envoy_serial", "channel_id" = .*"watts" = EXCLUDED."watts"`
 	clauses := map[string]string{
-		postgresPrefix: `ON CONFLICT \("ts", "inverter_serial"\) DO UPDATE SET .*"watts" = EXCLUDED."watts"`,
-		"timescaledb":  `ON CONFLICT \("ts", "inverter_serial"\) DO UPDATE SET .*"watts" = EXCLUDED."watts"`,
-		mysqlPrefix:    "ON DUPLICATE KEY UPDATE .*`watts` = VALUES\\(`watts`\\)",
-		"tdengine":     `VALUES \([?, ]+\)$`,
+		postgresPrefix:  postgresUpsert,
+		timescalePrefix: postgresUpsert,
+		mysqlPrefix: "ON DUPLICATE KEY UPDATE `envoy_serial` = VALUES\\(`envoy_serial`\\), `channel_id` = " +
+			".*`watts` = VALUES\\(`watts`\\)",
+		"tdengine": `VALUES \([?, ]+\)$`,
 	}
 	for _, dc := range dialectCases() {
 		t.Run(dc.prefix, func(t *testing.T) {
@@ -612,64 +616,5 @@ func TestSolarStore_ReplacesInverterReport(t *testing.T) {
 				t.Error(metErr)
 			}
 		})
-	}
-}
-
-func TestAddKey_RemovesDuplicates(t *testing.T) {
-	const deleteDuplicates = "DELETE FROM m older USING m newer"
-	deduplicate := map[string]func(mock sqlmock.Sqlmock){
-		postgresPrefix: func(mock sqlmock.Sqlmock) {
-			mock.ExpectBegin()
-			mock.ExpectExec(deleteDuplicates).WillReturnResult(sqlmock.NewResult(0, 1))
-			mock.ExpectExec(postgresAddKey("m", colSerialNo)).WillReturnResult(sqlmock.NewResult(0, 0))
-			mock.ExpectCommit()
-		},
-		mysqlPrefix: func(mock sqlmock.Sqlmock) {
-			for _, statement := range []string{
-				"DROP TABLE IF EXISTS m_keyed, m_unkeyed",
-				"CREATE TABLE m_keyed LIKE m",
-				mysqlAddKey("m_keyed", colSerialNo),
-				`REPLACE INTO m_keyed SELECT \* FROM m`,
-				"RENAME TABLE m TO m_unkeyed, m_keyed TO m",
-				"DROP TABLE m_unkeyed",
-			} {
-				mock.ExpectExec(statement).WillReturnResult(sqlmock.NewResult(0, 0))
-			}
-		},
-	}
-	deduplicate["timescaledb"] = deduplicate[postgresPrefix]
-	for _, dc := range dialectCases() {
-		if dc.addKey == nil {
-			continue
-		}
-		t.Run(dc.prefix, func(t *testing.T) {
-			db, mock := testDB(t, dc.dialect)
-			expectMigrationAppliedAt(mock, dc, dc.prefix+"_heat_m", 1)
-			mock.ExpectExec(dc.addKey("m", colSerialNo)).WillReturnError(errTest)
-			deduplicate[dc.prefix](mock)
-			mock.ExpectExec("INSERT INTO meterlogger_schema_migrations").WillReturnResult(sqlmock.NewResult(1, 1))
-			if _, err := sqlsink.NewHeatStore(t.Context(), db, "m", testLogger()); err != nil {
-				t.Errorf("NewHeatStore: %v", err)
-			}
-			if metErr := mock.ExpectationsWereMet(); metErr != nil {
-				t.Error(metErr)
-			}
-		})
-	}
-}
-
-func TestAddKey_RollsBack(t *testing.T) {
-	dc := dialectCases()[0]
-	db, mock := testDB(t, dc.dialect)
-	expectMigrationAppliedAt(mock, dc, "postgres_heat_m", 1)
-	mock.ExpectExec("CREATE UNIQUE INDEX").WillReturnError(errors.New("duplicate rows"))
-	mock.ExpectBegin()
-	mock.ExpectExec("DELETE FROM m").WillReturnError(errTest)
-	mock.ExpectRollback()
-	if _, err := sqlsink.NewHeatStore(t.Context(), db, "m", testLogger()); !errors.Is(err, errTest) {
-		t.Errorf("NewHeatStore error = %v, want %v", err, errTest)
-	}
-	if metErr := mock.ExpectationsWereMet(); metErr != nil {
-		t.Error(metErr)
 	}
 }

@@ -2,6 +2,8 @@ package mysql
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"log/slog"
 	"testing"
 
@@ -107,5 +109,25 @@ func TestWiring(t *testing.T) {
 	}
 	if metErr := mock.ExpectationsWereMet(); metErr != nil {
 		t.Error(metErr)
+	}
+}
+
+func TestErrorNumber(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "server error", err: &gomysql.MySQLError{Number: 1062}, want: "1062"},
+		{name: "wrapped server error", err: fmt.Errorf("exec: %w", &gomysql.MySQLError{Number: 1061}), want: "1061"},
+		{name: "other error", err: io.ErrUnexpectedEOF, want: ""},
+		{name: "no error", err: nil, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := errorNumber(tt.err); got != tt.want {
+				t.Errorf("errorNumber() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/yottabytesolutions/meterlogger/internal/adapters/schemastore"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
@@ -21,13 +22,13 @@ type DucoStore struct {
 
 // NewDucoStore creates and migrates a DucoStore.
 func NewDucoStore(ctx context.Context, db *DB, base string, logger *slog.Logger) (*DucoStore, error) {
-	box := tableDef{name: base + "_box_general", columns: ducoBoxGeneralColumns(), device: colRFHomeID}
-	node := tableDef{name: base + "_node", columns: ducoNodeColumns(), device: colNodeID}
-	boxNode := tableDef{name: base + "_box_node", columns: ducoBoxNodeColumns(), device: colNodeID}
-	valve := tableDef{name: base + "_valve", columns: ducoValveColumns(), device: colNodeID}
+	box := tableDef{name: base + "_box_general", columns: ducoBoxGeneralColumns(), device: schemastore.ColumnRFHomeID}
+	node := tableDef{name: base + "_node", columns: ducoNodeColumns(), device: schemastore.ColumnNodeID}
+	boxNode := tableDef{name: base + "_box_node", columns: ducoBoxNodeColumns(), device: schemastore.ColumnNodeID}
+	valve := tableDef{name: base + "_valve", columns: ducoValveColumns(), device: schemastore.ColumnNodeID}
 	tables := []tableDef{box, node, boxNode, valve}
 	err := migrate(ctx, db, "duco", base, "create ventilation tables", tables, logger,
-		addKeyMigration(db, ducoKeyVersion, tables...))
+		addKeyMigration(db, schemastore.DucoKeyVersion, tables...))
 	if err != nil {
 		return nil, err
 	}

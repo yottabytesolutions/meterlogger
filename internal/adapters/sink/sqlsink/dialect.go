@@ -27,24 +27,31 @@ const (
 type Dialect struct {
 	name        string
 	displayName string
+	// driver is the database/sql driver name. Empty for a dialect that connects
+	// with OpenConnector.
 	driver      string
 	placeholder schemastore.PlaceholderStyle
 	typeName    func(columnKind) string
 	notNull     bool
-	// quoteChar wraps column identifiers in DDL and inserts so reserved
-	// words like the duco "show" column work on every dialect.
-	quoteChar   string
+	quote       quoter
 	newMigrator func(db *sql.DB, logger *slog.Logger) migrator
 	postCreate  func(ctx context.Context, db *sql.DB, table string) error
-	// deviceKeyType is set for a dialect that always replaces the row with the
-	// same time, unless a device column of this type is in the key from the start.
-	// Such a dialect needs no addKey and onConflict.
-	deviceKeyType func(k columnKind) string
-	// addKey puts the key on a table that exists without it.
-	addKey func(ctx context.Context, d Dialect, db *sql.DB, t tableDef) error
-	// onConflict completes an INSERT, so that it replaces the row with the same key.
-	onConflict func(d Dialect, t tableDef) string
+	keys        keyModel
+	errorCode   func(err error) string
 }
+
+// WithErrorCode returns the dialect with the function that reads the server's
+// code from a driver error, and returns "" for any other error. The sink
+// packages supply it, because sqlsink does not import the drivers. Without it
+// a migration fails on duplicate rows instead of removing them.
+func (d Dialect) WithErrorCode(code func(err error) string) Dialect {
+	d.errorCode = code
+	return d
+}
+
+func noPostCreate(context.Context, *sql.DB, string) error { return nil }
+
+func noErrorCode(error) string { return "" }
 
 func (d Dialect) placeholders(n int) string {
 	var b strings.Builder
@@ -134,11 +141,11 @@ func PostgresDialect() Dialect {
 		placeholder: schemastore.DollarPlaceholder,
 		typeName:    postgresTypeName,
 		notNull:     true,
-		quoteChar:   `"`,
+		quote:       `"`,
 		newMigrator: newSQLMigrator(schemastore.DollarPlaceholder),
-		postCreate:  nil,
-		addKey:      postgresAddKey,
-		onConflict:  postgresOnConflict,
+		postCreate:  noPostCreate,
+		keys:        uniqueIndex{},
+		errorCode:   noErrorCode,
 	}
 }
 
@@ -170,29 +177,12 @@ func MySQLDialect() Dialect {
 		placeholder: schemastore.QuestionPlaceholder,
 		typeName:    mysqlTypeName,
 		notNull:     true,
-		quoteChar:   "`",
+		quote:       "`",
 		newMigrator: newSQLMigrator(schemastore.QuestionPlaceholder),
-		postCreate:  nil,
-		addKey:      mysqlAddKey,
-		onConflict:  mysqlOnConflict,
+		postCreate:  noPostCreate,
+		keys:        uniqueKey{},
+		errorCode:   noErrorCode,
 	}
-}
-
-// TDEngineDriver is the name under which the tdengine package registers its
-// driver.
-const TDEngineDriver = "tdengine"
-
-func tdengineDeviceKeyType(k columnKind) string {
-	switch k {
-	case kindText:
-		return "VARCHAR(255)"
-	case kindShortText:
-		return "VARCHAR(64)"
-	case kindInt:
-		return typeInt
-	case kindTimestamp, kindDouble, kindBigInt, kindBool:
-	}
-	panic(fmt.Sprintf("column kind %d cannot identify a device", k))
 }
 
 // TDEngineDialect returns the dialect for TDEngine via its REST driver.
@@ -200,22 +190,16 @@ func TDEngineDialect() Dialect {
 	return Dialect{
 		name:        "tdengine",
 		displayName: "TDEngine",
-		driver:      TDEngineDriver,
+		driver:      "",
 		placeholder: schemastore.QuestionPlaceholder,
 		typeName:    tdengineTypeName,
 		notNull:     false,
-		quoteChar:   "`",
+		quote:       "`",
 		newMigrator: func(db *sql.DB, logger *slog.Logger) migrator {
 			return schemastore.NewTDEngineMigrator(db, logger)
 		},
-		postCreate:    nil,
-		deviceKeyType: tdengineDeviceKeyType,
-		addKey:        nil,
-		onConflict:    nil,
+		postCreate: noPostCreate,
+		keys:       compositeKey{},
+		errorCode:  noErrorCode,
 	}
-}
-
-// quoteIdent wraps a column name in the dialect's identifier quotes.
-func (d Dialect) quoteIdent(name string) string {
-	return d.quoteChar + name + d.quoteChar
 }

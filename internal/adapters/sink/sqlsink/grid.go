@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/yottabytesolutions/meterlogger/internal/adapters/schemastore"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
@@ -19,13 +20,13 @@ type GridStore struct {
 // NewGridStore creates and migrates a GridStore. Version 2 adds the Belgian
 // peak demand columns, version 3 the key.
 func NewGridStore(ctx context.Context, db *DB, table string, logger *slog.Logger) (*GridStore, error) {
-	created := tableDef{name: table, columns: gridColumnsV1(), device: colSerialNo}
-	def := tableDef{name: table, columns: gridColumns(), device: colSerialNo}
+	created := tableDef{name: table, columns: gridColumnsV1(), device: schemastore.ColumnSerialNo}
+	def := tableDef{name: table, columns: gridColumns(), device: schemastore.ColumnSerialNo}
 	err := migrate(ctx, db, "grid", table, "create grid table", []tableDef{created}, logger,
 		addColumnsMigration(
-			db.dialect, db.db, gridDemandVersion, "add peak demand columns", table, gridDemandColumns(),
+			db.dialect, db.db, schemastore.GridDemandVersion, "add peak demand columns", table, gridDemandColumns(),
 		),
-		addKeyMigration(db, gridKeyVersion, def))
+		addKeyMigration(db, schemastore.GridKeyVersion, def))
 	if err != nil {
 		return nil, err
 	}

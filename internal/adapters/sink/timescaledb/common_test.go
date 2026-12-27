@@ -2,11 +2,14 @@ package timescaledb
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/url"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 //nolint:gosec // G101: not a credential, exercises DSN escaping of special characters.
@@ -144,7 +147,8 @@ func TestFreshMigrationCreatesHypertables(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	// Version 3 adds the keys.
 	for _, table := range []string{"m", "m_inverters"} {
-		mock.ExpectExec("CREATE UNIQUE INDEX ON " + table + " ").WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec("CREATE UNIQUE INDEX IF NOT EXISTS " + table + "_key ON " + table + " ").
+			WillReturnResult(sqlmock.NewResult(0, 0))
 	}
 	mock.ExpectExec("INSERT INTO meterlogger_schema_migrations").
 		WillReturnResult(sqlmock.NewResult(1, 1))
@@ -154,5 +158,25 @@ func TestFreshMigrationCreatesHypertables(t *testing.T) {
 	}
 	if metErr := mock.ExpectationsWereMet(); metErr != nil {
 		t.Error(metErr)
+	}
+}
+
+func TestSQLState(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "server error", err: &pgconn.PgError{Code: "23505"}, want: "23505"},
+		{name: "wrapped server error", err: fmt.Errorf("exec: %w", &pgconn.PgError{Code: "55P03"}), want: "55P03"},
+		{name: "other error", err: io.ErrUnexpectedEOF, want: ""},
+		{name: "no error", err: nil, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sqlState(tt.err); got != tt.want {
+				t.Errorf("sqlState() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/yottabytesolutions/meterlogger/internal/adapters/schemastore"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
@@ -18,9 +19,9 @@ type ThermalStore struct {
 
 // NewThermalStore creates and migrates a ThermalStore.
 func NewThermalStore(ctx context.Context, db *DB, table string, logger *slog.Logger) (*ThermalStore, error) {
-	def := tableDef{name: table, columns: thermalColumns(), device: colSerialNo}
+	def := tableDef{name: table, columns: thermalColumns(), device: schemastore.ColumnSerialNo}
 	err := migrate(ctx, db, "thermal", table, "create thermal table", []tableDef{def}, logger,
-		addKeyMigration(db, subdeviceKeyVersion, def))
+		addKeyMigration(db, schemastore.SubdeviceKeyVersion, def))
 	if err != nil {
 		return nil, err
 	}

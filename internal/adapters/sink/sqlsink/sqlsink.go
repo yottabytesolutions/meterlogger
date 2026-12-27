@@ -7,6 +7,8 @@ package sqlsink
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -37,10 +39,20 @@ func Open(ctx context.Context, d Dialect, dsn, host, database string, logger *sl
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", d.name, err)
 	}
+	return connect(ctx, d, db, host, database, logger)
+}
+
+// OpenConnector is Open for a driver that is not registered with database/sql.
+func OpenConnector(
+	ctx context.Context, d Dialect, connector driver.Connector, host, database string, logger *slog.Logger,
+) (*DB, error) {
+	return connect(ctx, d, sql.OpenDB(connector), host, database, logger)
+}
+
+func connect(ctx context.Context, d Dialect, db *sql.DB, host, database string, logger *slog.Logger) (*DB, error) {
 	tunePool(db)
-	if pingErr := db.PingContext(ctx); pingErr != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("ping %s: %w", d.name, pingErr)
+	if err := db.PingContext(ctx); err != nil {
+		return nil, errors.Join(fmt.Errorf("ping %s: %w", d.name, err), db.Close())
 	}
 	logger.InfoContext(ctx, "connected to "+d.displayName, slog.String("host", host), slog.String("db", database))
 	return &DB{db: db, dialect: d, logger: logger}, nil

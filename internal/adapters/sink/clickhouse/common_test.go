@@ -86,7 +86,9 @@ func expectAddKey(mock sqlmock.Sqlmock, devices ...[2]string) {
 		for _, statement := range []string{
 			"DROP TABLE IF EXISTS " + keyed,
 			"CREATE TABLE " + keyed + " AS " + name + ` ENGINE = ReplacingMergeTree ORDER BY \(ts, ` + device + `\)`,
-			"INSERT INTO " + keyed + ` SELECT \* FROM ` + name,
+			"INSERT INTO " + keyed + ` SELECT \* FROM ` + name + `\s+ORDER BY ts, ` + device +
+				`, toUInt64\(splitByChar\('_', _part\)\[2\]\), _part_offset\s+` +
+				"SETTINGS max_threads = 1, max_insert_threads = 1",
 			"EXCHANGE TABLES " + keyed + " AND " + name,
 			"DROP TABLE " + keyed,
 		} {

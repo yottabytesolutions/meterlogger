@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/yottabytesolutions/meterlogger/internal/adapters/schemastore"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
@@ -18,9 +19,9 @@ type WaterStore struct {
 
 // NewWaterStore creates and migrates a WaterStore.
 func NewWaterStore(ctx context.Context, db *DB, table string, logger *slog.Logger) (*WaterStore, error) {
-	def := tableDef{name: table, columns: waterColumns(), device: colSerialNo}
+	def := tableDef{name: table, columns: waterColumns(), device: schemastore.ColumnSerialNo}
 	err := migrate(ctx, db, "water", table, "create water table", []tableDef{def}, logger,
-		addKeyMigration(db, subdeviceKeyVersion, def))
+		addKeyMigration(db, schemastore.SubdeviceKeyVersion, def))
 	if err != nil {
 		return nil, err
 	}

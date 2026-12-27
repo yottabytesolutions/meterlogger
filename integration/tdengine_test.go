@@ -4,9 +4,12 @@ package integration
 
 import (
 	"context"
-	"fmt"
+	"net"
+	"strconv"
 	"testing"
 	"time"
+
+	_ "github.com/taosdata/driver-go/v3/taosRestful" // REST driver for the raw connection
 
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/sqlsink"
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/tdengine"
@@ -24,14 +27,18 @@ func openTDEngine(ctx context.Context, p dbParams) (*sqlsink.DB, error) {
 	}, testLogger())
 }
 
+// tdengineDriver is the REST driver as it registers itself. It writes text
+// parameters without quotes, so the raw connection takes none.
+const tdengineDriver = "taosRestful"
+
 func tdengineDSN(p dbParams) string {
-	return fmt.Sprintf("%s:%s@http(%s:%d)/%s", p.User, p.Password, p.Host, p.Port, p.Database)
+	return p.User + ":" + p.Password + "@http(" + net.JoinHostPort(p.Host, strconv.Itoa(p.Port)) + ")/" + p.Database
 }
 
 func TestTDEngineSink(t *testing.T) {
 	p := tdengineParams(t)
 	open := func(ctx context.Context) (*sqlsink.DB, error) { return openTDEngine(ctx, p) }
-	testSQLSink(t, open, openRaw(t, sqlsink.TDEngineDriver, tdengineDSN(p)))
+	testSQLSink(t, open, openRaw(t, tdengineDriver, tdengineDSN(p)))
 }
 
 // TestTDEngineDeviceKey stores reports of two inverters and two gas meters with
@@ -44,11 +51,24 @@ func TestTDEngineDeviceKey(t *testing.T) {
 		t.Fatalf("tdengine.New: %v", err)
 	}
 	defer closeDB(t, db)
-	raw := openRaw(t, sqlsink.TDEngineDriver, tdengineDSN(p))
-	table := fmt.Sprintf("keyed_%d", time.Now().UnixNano())
+	raw := openRaw(t, tdengineDriver, tdengineDSN(p))
+	// The ledger remembers a table name, so every run takes a new one.
+	table := "keyed_" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	t.Cleanup(func() {
+		for _, name := range []string{table, table + "_inverters", table + "_gas"} {
+			if _, dropErr := raw.ExecContext(context.WithoutCancel(ctx), "DROP TABLE IF EXISTS "+name); dropErr != nil {
+				t.Errorf("drop %s: %v", name, dropErr)
+			}
+		}
+	})
 	solar := newStore(t, sqlsink.NewSolarStore, db, table)
 	gas := newStore(t, sqlsink.NewGasStore, db, table+"_gas")
-	const phase = `it's \ 1?`
+	const (
+		phase       = `it's \ 1?`
+		quotedPhase = `'it\'s \\ 1?'`
+		// reading needs more than the six decimals that the REST driver writes.
+		reading = 0.123456789
+	)
 	for _, value := range []int{100, 200} {
 		data := solarData()
 		data.Inverters = append(data.Inverters, data.Inverters[0])
@@ -61,24 +81,24 @@ func TestTDEngineDeviceKey(t *testing.T) {
 			t.Fatalf("StoreSolarData: %v", err)
 		}
 		for _, serial := range []string{"gas1", "gas2"} {
-			reading := domain.GasReading{SerialNo: serial, CapturedAt: data.ReadingTime, ReadingM3: float64(value)}
-			if err = gas.StoreGasReading(ctx, reading); err != nil {
+			gasReading := domain.GasReading{SerialNo: serial, CapturedAt: data.ReadingTime, ReadingM3: reading}
+			if err = gas.StoreGasReading(ctx, gasReading); err != nil {
 				t.Fatalf("StoreGasReading: %v", err)
 			}
 		}
 	}
 
-	for query, args := range map[string][]any{
-		"SELECT COUNT(*), SUM(watts) FROM " + table + "_inverters WHERE phase = ?": {phase},
-		"SELECT COUNT(*), SUM(reading_m3) FROM " + table + "_gas":                  nil,
+	for query, want := range map[string]float64{
+		"SELECT COUNT(*), SUM(watts) FROM " + table + "_inverters WHERE phase = " + quotedPhase: 400,
+		"SELECT COUNT(*), MAX(reading_m3) FROM " + table + "_gas":                               reading,
 	} {
 		var rows int
-		var sum float64
-		if err = raw.QueryRowContext(ctx, query, args...).Scan(&rows, &sum); err != nil {
+		var value float64
+		if err = raw.QueryRowContext(ctx, query).Scan(&rows, &value); err != nil {
 			t.Fatalf("%s: %v", query, err)
 		}
-		if rows != 2 || sum != 400 {
-			t.Errorf("%s: got %d rows with sum %v, want 2 rows with sum 400", query, rows, sum)
+		if rows != 2 || value != want {
+			t.Errorf("%s: got %d rows with value %v, want 2 rows with value %v", query, rows, value, want)
 		}
 	}
 }

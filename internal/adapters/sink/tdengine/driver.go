@@ -2,24 +2,22 @@ package tdengine
 
 import (
 	"context"
-	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/taosdata/driver-go/v3/taosRestful"
-
-	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/sqlsink"
 )
 
-func init() { //nolint:gochecknoinits // database/sql drivers register themselves
-	sql.Register(sqlsink.TDEngineDriver, quotingDriver{})
-}
+var errBinaryParameter = errors.New("tdengine: binary parameters are not supported")
 
-// quotingDriver is the TDEngine REST driver with quoted text parameters. The
-// REST driver puts text into a statement as it is.
-type quotingDriver struct {
-	taosRestful.TDengineDriver
+// quotingConnector connects with the TDEngine REST driver and makes parameters
+// safe for it. The REST driver puts text into a statement as it is, and writes
+// floating point numbers with six decimals.
+type quotingConnector struct {
+	driver.Connector
 }
 
 // restConn holds what database/sql uses of a REST connection.
@@ -34,24 +32,10 @@ type quotingConn struct {
 	restConn
 }
 
-type quotingConnector struct {
-	driver.Connector
-}
-
-// Open implements driver.Driver.
-func (d quotingDriver) Open(dsn string) (driver.Conn, error) {
-	connector, err := d.OpenConnector(dsn)
+func newConnector(dsn string) (driver.Connector, error) {
+	connector, err := taosRestful.TDengineDriver{}.OpenConnector(dsn)
 	if err != nil {
-		return nil, err
-	}
-	return connector.Connect(context.Background())
-}
-
-// OpenConnector implements driver.DriverContext.
-func (d quotingDriver) OpenConnector(dsn string) (driver.Connector, error) {
-	connector, err := d.TDengineDriver.OpenConnector(dsn)
-	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("tdengine: %w", err)
 	}
 	return quotingConnector{connector}, nil
 }
@@ -69,16 +53,24 @@ func (c quotingConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	return quotingConn{rest}, nil
 }
 
-// CheckNamedValue implements driver.NamedValueChecker.
+// CheckNamedValue implements driver.NamedValueChecker. The REST driver writes
+// a string parameter into the statement without quotes, which is what carries
+// the literals that are built here.
 func (quotingConn) CheckNamedValue(arg *driver.NamedValue) error {
 	value, err := driver.DefaultParameterConverter.ConvertValue(arg.Value)
 	if err != nil {
 		return err
 	}
-	if text, ok := value.(string); ok {
-		value = quote(text)
+	switch v := value.(type) {
+	case string:
+		arg.Value = quote(v)
+	case float64:
+		arg.Value = strconv.FormatFloat(v, 'g', -1, 64)
+	case []byte:
+		return errBinaryParameter
+	default:
+		arg.Value = value
 	}
-	arg.Value = value
 	return nil
 }
 

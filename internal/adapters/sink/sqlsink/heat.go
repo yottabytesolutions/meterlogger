@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/yottabytesolutions/meterlogger/internal/adapters/schemastore"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
@@ -19,9 +20,9 @@ type HeatStore struct {
 
 // NewHeatStore creates and migrates a HeatStore.
 func NewHeatStore(ctx context.Context, db *DB, table string, logger *slog.Logger) (*HeatStore, error) {
-	def := tableDef{name: table, columns: heatColumns(), device: colSerialNo}
+	def := tableDef{name: table, columns: heatColumns(), device: schemastore.ColumnSerialNo}
 	err := migrate(ctx, db, "heat", table, "create heat table", []tableDef{def}, logger,
-		addKeyMigration(db, heatKeyVersion, def))
+		addKeyMigration(db, schemastore.HeatKeyVersion, def))
 	if err != nil {
 		return nil, err
 	}

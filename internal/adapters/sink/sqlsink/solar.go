@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/yottabytesolutions/meterlogger/internal/adapters/schemastore"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
@@ -21,16 +22,20 @@ type SolarStore struct {
 // and inverter tables; version 2 adds the per-panel device_data columns to the
 // inverter table; version 3 adds the keys.
 func NewSolarStore(ctx context.Context, db *DB, table string, logger *slog.Logger) (*SolarStore, error) {
-	system := tableDef{name: table, columns: solarColumns(), device: colEnvoySerial}
-	inverters := tableDef{name: table + "_inverters", columns: solarInverterColumns(), device: colInverterSerial}
+	system := tableDef{name: table, columns: solarColumns(), device: schemastore.ColumnEnvoySerial}
+	inverters := tableDef{
+		name:    table + "_inverters",
+		columns: solarInverterColumns(),
+		device:  schemastore.ColumnInverterSerial,
+	}
 	invertersV1 := inverters
 	invertersV1.columns = solarInverterColumnsV1()
 	err := migrate(ctx, db, "solar", table, "create solar tables", []tableDef{system, invertersV1}, logger,
 		addColumnsMigration(
-			db.dialect, db.db, solarInverterVersion,
+			db.dialect, db.db, schemastore.SolarInverterVersion,
 			"add inverter device_data columns", inverters.name, solarInverterDeviceColumns(),
 		),
-		addKeyMigration(db, solarKeyVersion, system, inverters))
+		addKeyMigration(db, schemastore.SolarKeyVersion, system, inverters))
 	if err != nil {
 		return nil, err
 	}

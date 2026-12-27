@@ -4,6 +4,7 @@ package integration
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net"
 	"net/url"
@@ -33,10 +34,16 @@ type legacyTable struct {
 	final string
 }
 
-const clearLedger = "DELETE FROM meterlogger_schema_migrations WHERE component = '%s'"
+const (
+	clearLedger = "DELETE FROM meterlogger_schema_migrations WHERE component = '%s'"
+	// forgetKey makes the next migration put the key on the tables again, as
+	// after a run that failed before it recorded the version.
+	forgetKey = clearLedger + " AND version = 3"
+)
 
 // testInverterKey upgrades a version 1 table with duplicate rows and checks
-// that a report that is stored again replaces the first one.
+// that a report that is stored again replaces the first one. It then repeats
+// the key migration on the upgraded tables, which must leave the rows alone.
 func testInverterKey(
 	t *testing.T,
 	legacy legacyTable,
@@ -91,13 +98,24 @@ func testInverterKey(
 			t.Fatalf("Flush: %v", err)
 		}
 	}
+	verifyInverterRows(t, db, legacy.final)
 
+	exec(fmt.Sprintf(forgetKey, legacy.component))
+	if _, err = newStore(ctx); err != nil {
+		t.Fatalf("repeat the key migration: %v", err)
+	}
+	verifyInverterRows(t, db, legacy.final)
+}
+
+// verifyInverterRows expects two old reports of 5 W and two new ones that were
+// replaced by 200 W.
+func verifyInverterRows(t *testing.T, db *sql.DB, final string) {
+	t.Helper()
 	var rows, watts int
-	query := "SELECT COUNT(*), SUM(watts) FROM upgraded_inverters" + legacy.final
-	if err = db.QueryRowContext(ctx, query).Scan(&rows, &watts); err != nil {
+	query := "SELECT COUNT(*), SUM(watts) FROM upgraded_inverters" + final
+	if err := db.QueryRowContext(t.Context(), query).Scan(&rows, &watts); err != nil {
 		t.Fatal(err)
 	}
-	// Two old reports of 5 W and two new ones that were replaced by 200 W.
 	if rows != 4 || watts != 410 {
 		t.Errorf("got %d rows with %d W, want 4 rows with 410 W", rows, watts)
 	}
@@ -119,7 +137,7 @@ func postgresDSN(p dbParams) string {
 }
 
 func mysqlDSN(p dbParams) string {
-	return fmt.Sprintf("%s:%s@tcp(%s:%d)/%s", p.User, p.Password, p.Host, p.Port, p.Database)
+	return p.User + ":" + p.Password + "@tcp(" + net.JoinHostPort(p.Host, strconv.Itoa(p.Port)) + ")/" + p.Database
 }
 
 func clickHouseDSN(p dbParams) string {

@@ -10,28 +10,6 @@ import (
 
 // Table names in the DDL below come from config, not user input.
 
-// Columns that identify the device of a row in several tables.
-const (
-	colSerialNo = "serial_no"
-	colNodeID   = "node_id"
-)
-
-// Schema versions after the first, which creates the tables.
-const (
-	// gridDemandVersion adds the Belgian peak demand columns.
-	gridDemandVersion = 2
-	// solarInverterVersion adds the per-panel electrical columns sourced from
-	// device_data.
-	solarInverterVersion = 2
-
-	// The key versions make the time and device identify a row.
-	heatKeyVersion      = 2
-	gridKeyVersion      = 3
-	subdeviceKeyVersion = 2
-	solarKeyVersion     = 3
-	ducoKeyVersion      = 2
-)
-
 func heatMigrations(db *sql.DB, table string) []schemastore.Migration {
 	return []schemastore.Migration{
 		{
@@ -59,7 +37,7 @@ func heatMigrations(db *sql.DB, table string) []schemastore.Migration {
 				return err
 			},
 		},
-		addKeyMigration(db, heatKeyVersion, deviceTable{table, colSerialNo}),
+		addKeyMigration(db, schemastore.HeatKeyVersion, deviceTable{table, schemastore.ColumnSerialNo}),
 	}
 }
 
@@ -106,7 +84,7 @@ func gridMigrations(db *sql.DB, table string) []schemastore.Migration {
 			},
 		},
 		{
-			Version:     gridDemandVersion,
+			Version:     schemastore.GridDemandVersion,
 			Description: "add peak demand columns",
 			Up: func(ctx context.Context) error {
 				_, err := db.ExecContext(
@@ -120,7 +98,7 @@ func gridMigrations(db *sql.DB, table string) []schemastore.Migration {
 				return err
 			},
 		},
-		addKeyMigration(db, gridKeyVersion, deviceTable{table, colSerialNo}),
+		addKeyMigration(db, schemastore.GridKeyVersion, deviceTable{table, schemastore.ColumnSerialNo}),
 	}
 }
 
@@ -145,7 +123,7 @@ func gasMigrations(db *sql.DB, table string) []schemastore.Migration {
 				return err
 			},
 		},
-		addKeyMigration(db, subdeviceKeyVersion, deviceTable{table, colSerialNo}),
+		addKeyMigration(db, schemastore.SubdeviceKeyVersion, deviceTable{table, schemastore.ColumnSerialNo}),
 	}
 }
 
@@ -170,7 +148,7 @@ func waterMigrations(db *sql.DB, table string) []schemastore.Migration {
 				return err
 			},
 		},
-		addKeyMigration(db, subdeviceKeyVersion, deviceTable{table, colSerialNo}),
+		addKeyMigration(db, schemastore.SubdeviceKeyVersion, deviceTable{table, schemastore.ColumnSerialNo}),
 	}
 }
 
@@ -195,7 +173,7 @@ func thermalMigrations(db *sql.DB, table string) []schemastore.Migration {
 				return err
 			},
 		},
-		addKeyMigration(db, subdeviceKeyVersion, deviceTable{table, colSerialNo}),
+		addKeyMigration(db, schemastore.SubdeviceKeyVersion, deviceTable{table, schemastore.ColumnSerialNo}),
 	}
 }
 
@@ -239,7 +217,7 @@ func solarMigrations(db *sql.DB, table string) []schemastore.Migration {
 			},
 		},
 		{
-			Version:     solarInverterVersion,
+			Version:     schemastore.SolarInverterVersion,
 			Description: "add inverter device_data columns",
 			Up: func(ctx context.Context) error {
 				_, err := db.ExecContext(
@@ -265,9 +243,9 @@ func solarMigrations(db *sql.DB, table string) []schemastore.Migration {
 				return err
 			},
 		},
-		addKeyMigration(db, solarKeyVersion,
-			deviceTable{table, "envoy_serial"},
-			deviceTable{table + "_inverters", "inverter_serial"},
+		addKeyMigration(db, schemastore.SolarKeyVersion,
+			deviceTable{table, schemastore.ColumnEnvoySerial},
+			deviceTable{table + "_inverters", schemastore.ColumnInverterSerial},
 		),
 	}
 }
@@ -393,11 +371,11 @@ func ducoMigrations(db *sql.DB, base string) []schemastore.Migration {
 				return nil
 			},
 		},
-		addKeyMigration(db, ducoKeyVersion,
-			deviceTable{base + "_box_general", "rf_home_id"},
-			deviceTable{base + "_node", colNodeID},
-			deviceTable{base + "_box_node", colNodeID},
-			deviceTable{base + "_valve", colNodeID},
+		addKeyMigration(db, schemastore.DucoKeyVersion,
+			deviceTable{base + "_box_general", schemastore.ColumnRFHomeID},
+			deviceTable{base + "_node", schemastore.ColumnNodeID},
+			deviceTable{base + "_box_node", schemastore.ColumnNodeID},
+			deviceTable{base + "_valve", schemastore.ColumnNodeID},
 		),
 	}
 }
@@ -426,14 +404,18 @@ func addKeyMigration(db *sql.DB, version int, tables ...deviceTable) schemastore
 }
 
 // addKey swaps in a copy, since the engine of a table cannot be altered. It can
-// start over after any step.
+// start over after any step. The copy is ordered so that, of the rows with the
+// same key, the one that was inserted last survives: a part name holds the
+// number of its first insert, and a merge keeps the order of the inserts.
 func addKey(ctx context.Context, db *sql.DB, t deviceTable) error {
 	keyed := t.name + "_keyed"
 	for _, statement := range []string{
 		"DROP TABLE IF EXISTS " + keyed,
 		fmt.Sprintf("CREATE TABLE %s AS %s ENGINE = ReplacingMergeTree ORDER BY (ts, %s)", keyed, t.name, t.device),
 		//nolint:unqueryvet // a copy must include columns that users added
-		fmt.Sprintf("INSERT INTO %s SELECT * FROM %s", keyed, t.name),
+		fmt.Sprintf(`INSERT INTO %s SELECT * FROM %s
+ORDER BY ts, %s, toUInt64(splitByChar('_', _part)[2]), _part_offset
+SETTINGS max_threads = 1, max_insert_threads = 1`, keyed, t.name, t.device),
 		fmt.Sprintf("EXCHANGE TABLES %s AND %s", keyed, t.name),
 		"DROP TABLE " + keyed,
 	} {

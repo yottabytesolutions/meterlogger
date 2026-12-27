@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/yottabytesolutions/meterlogger/internal/adapters/schemastore"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
@@ -18,9 +19,9 @@ type GasStore struct {
 
 // NewGasStore creates and migrates a GasStore.
 func NewGasStore(ctx context.Context, db *DB, table string, logger *slog.Logger) (*GasStore, error) {
-	def := tableDef{name: table, columns: gasColumns(), device: colSerialNo}
+	def := tableDef{name: table, columns: gasColumns(), device: schemastore.ColumnSerialNo}
 	err := migrate(ctx, db, "gas", table, "create gas table", []tableDef{def}, logger,
-		addKeyMigration(db, subdeviceKeyVersion, def))
+		addKeyMigration(db, schemastore.SubdeviceKeyVersion, def))
 	if err != nil {
 		return nil, err
 	}
