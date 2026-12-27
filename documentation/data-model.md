@@ -358,9 +358,13 @@ Written by `qdb_solar_writer.go`.
 One row per inverter per report. Microinverters report over powerline about
 every five minutes, staggered, so the solar service deduplicates on the panel
 report time: it stores a row only when a panel's report time advances, not on
-every poll. The row timestamp is the panel's report time. Dedup state is in
-memory and resets on restart, so the first poll after a restart may re-write
-each panel's current report once.
+every poll. The row timestamp is the panel's report time.
+
+The timestamp and `InverterSerialNumber` identify a row: writing a report again,
+after a restart or a failed store, replaces it. meterlogger sets these
+deduplication keys at startup through the HTTP API (`QuestDB.HTTPPort`). Without
+access to that port it logs a warning and a repeated report becomes a second
+row. Duplicate rows from before the upgrade stay until you remove them.
 
 | Column                 | Type      | Notes                                   |
 |------------------------|-----------|-----------------------------------------|
@@ -456,6 +460,12 @@ The five SQL sinks (PostgreSQL, MySQL, TimescaleDB, ClickHouse, TDEngine) share 
 types. The `schemastore` migration framework applies engine-specific DDL adjustments (e.g. `DATETIME(6)` vs `TIMESTAMPTZ`,
 `MergeTree` engine for ClickHouse). TimescaleDB uses `create_hypertable()` on the timestamp column in addition to the
 standard PostgreSQL schema.
+
+The solar inverter table has a key on `ts` and `inverter_serial`, so writing a
+report again replaces the row. The upgrade removes duplicate rows that already
+exist and, for MySQL and ClickHouse, copies the table once. ClickHouse uses
+`ReplacingMergeTree`, which removes replaced rows in the background: query the
+table with `FINAL` to never see them. TDEngine does not have this key.
 
 Refer to the `internal/adapters/sink/<backend>/` package for the exact DDL used by each engine.
 

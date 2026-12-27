@@ -2,22 +2,14 @@ package qdb
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"net/http"
-	"net/url"
-	"strconv"
-	"strings"
 	"time"
 
 	qdbclient "github.com/questdb/go-questdb-client/v3"
 
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
-
-const historyRequestTimeout = 10 * time.Second
 
 // SolarHistoryStore implements domain.SolarHistoryRepository. It uses the HTTP
 // API because ILP over TCP neither confirms writes nor reads them back.
@@ -28,25 +20,19 @@ const historyRequestTimeout = 10 * time.Second
 // <measurement>_backfill_failures logs the failed attempts to copy a day. All
 // tables are deduplicated, so storing a day again replaces it.
 type SolarHistoryStore struct {
-	address      string
-	user         string
-	password     string
-	client       *http.Client
+	*sqlAPI
+
 	powerTable   string
 	energyTable  string
 	failureTable string
 }
 
-// NewSolarHistoryStore creates the tables if they do not exist. The port in cfg
-// is the one of the HTTP API.
+// NewSolarHistoryStore creates the tables if they do not exist.
 func NewSolarHistoryStore(
 	ctx context.Context, cfg Config, measurement string,
 ) (*SolarHistoryStore, error) {
 	s := &SolarHistoryStore{
-		address:      net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
-		user:         cfg.User,
-		password:     cfg.Password,
-		client:       &http.Client{Timeout: historyRequestTimeout},
+		sqlAPI:       newSQLAPI(cfg),
 		powerTable:   measurement + "_power",
 		energyTable:  measurement + "_energy_daily",
 		failureTable: measurement + "_backfill_failures",
@@ -243,48 +229,4 @@ func (s *SolarHistoryStore) write(ctx context.Context, build func(sender qdbclie
 		err = sender.Flush(ctx)
 	}
 	return errors.Join(err, sender.Close(ctx))
-}
-
-func (s *SolarHistoryStore) query(ctx context.Context, sql string) ([][]json.RawMessage, error) {
-	address := url.URL{
-		Scheme: "http", Host: s.address, Path: "/exec", RawQuery: url.Values{"query": {sql}}.Encode(),
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address.String(), nil)
-	if err != nil {
-		return nil, fmt.Errorf("questdb: build request: %w", err)
-	}
-	req.SetBasicAuth(s.user, s.password)
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("questdb: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	var result struct {
-		Dataset [][]json.RawMessage `json:"dataset"`
-		Error   string              `json:"error"`
-	}
-	if err = json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, fmt.Errorf("questdb: status %s: %w", resp.Status, err)
-	}
-	if resp.StatusCode != http.StatusOK || result.Error != "" {
-		return nil, fmt.Errorf("questdb: status %s: %s", resp.Status, result.Error)
-	}
-	return result.Dataset, nil
-}
-
-func scan(row []json.RawMessage, targets ...any) error {
-	if len(row) != len(targets) {
-		return fmt.Errorf("questdb: row has %d columns, want %d", len(row), len(targets))
-	}
-	for i, target := range targets {
-		if err := json.Unmarshal(row[i], target); err != nil {
-			return fmt.Errorf("questdb: column %d: %w", i, err)
-		}
-	}
-	return nil
-}
-
-func quote(literal string) string {
-	return "'" + strings.ReplaceAll(literal, "'", "''") + "'"
 }

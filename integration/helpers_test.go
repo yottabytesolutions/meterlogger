@@ -66,6 +66,9 @@ func envInt(t *testing.T, key string, fallback int) int {
 	return n
 }
 
+// sslDisabled is the SSLMode of the PostgreSQL based test servers.
+const sslDisabled = "disable"
+
 // closeDB closes a database handle and fails the test on error. Meant for
 // use in defer, where the error would otherwise be lost.
 func closeDB(t *testing.T, db interface{ Close() error }) {

@@ -18,6 +18,10 @@ const gridDemandVersion = 2
 // electrical columns sourced from device_data.
 const solarInverterVersion = 2
 
+// solarInverterKeyVersion is the solar schema version that puts the natural key
+// on the inverter table.
+const solarInverterKeyVersion = 3
+
 func heatMigrations(db *sql.DB, table string) []schemastore.Migration {
 	return []schemastore.Migration{
 		{
@@ -246,6 +250,13 @@ func solarMigrations(db *sql.DB, table string) []schemastore.Migration {
 				return err
 			},
 		},
+		{
+			Version:     solarInverterKeyVersion,
+			Description: "replace inverter rows with the same key",
+			Up: func(ctx context.Context) error {
+				return replaceRowsByKey(ctx, db, table+"_inverters", "ts, inverter_serial")
+			},
+		},
 	}
 }
 
@@ -371,4 +382,24 @@ func ducoMigrations(db *sql.DB, base string) []schemastore.Migration {
 			},
 		},
 	}
+}
+
+// replaceRowsByKey changes the engine of a table, so that ClickHouse keeps only
+// the last row per key when it merges parts. An engine cannot be altered, so
+// this swaps in a copy. It can start over after any step.
+func replaceRowsByKey(ctx context.Context, db *sql.DB, table, key string) error {
+	keyed := table + "_keyed"
+	for _, statement := range []string{
+		"DROP TABLE IF EXISTS " + keyed,
+		fmt.Sprintf("CREATE TABLE %s AS %s ENGINE = ReplacingMergeTree ORDER BY (%s)", keyed, table, key),
+		//nolint:unqueryvet // a copy must include columns that users added
+		fmt.Sprintf("INSERT INTO %s SELECT * FROM %s", keyed, table),
+		fmt.Sprintf("EXCHANGE TABLES %s AND %s", keyed, table),
+		"DROP TABLE " + keyed,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	return nil
 }

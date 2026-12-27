@@ -244,7 +244,7 @@ func TestHeatTelegramStore_Close(t *testing.T) {
 
 func TestNewQuestDbSolarWriter(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
+	writer := NewQuestDBSolarWriter(t.Context(), client, "solar", testLogger())
 	if writer == nil {
 		t.Error("NewQuestDBSolarWriter returned nil")
 	}
@@ -252,7 +252,7 @@ func TestNewQuestDbSolarWriter(t *testing.T) {
 
 func TestSolarWriter_StoreSolarData_NoInverters(t *testing.T) {
 	client, sender := newTestDBClient()
-	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
+	writer := NewQuestDBSolarWriter(t.Context(), client, "solar", testLogger())
 	ts := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	data := domain.SolarData{
 		Gateway:      domain.SolarGateway{Serial: "12345"},
@@ -277,7 +277,7 @@ func TestSolarWriter_StoreSolarData_NoInverters(t *testing.T) {
 
 func TestSolarWriter_StoreSolarData_WithInverters(t *testing.T) {
 	client, sender := newTestDBClient()
-	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
+	writer := NewQuestDBSolarWriter(t.Context(), client, "solar", testLogger())
 	readingTime := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	reportTime := time.Date(2026, 7, 1, 11, 59, 0, 0, time.UTC)
 	data := domain.SolarData{
@@ -324,7 +324,7 @@ func TestSolarWriter_StoreSolarData_WithInverters(t *testing.T) {
 
 func TestSolarWriter_Flush(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
+	writer := NewQuestDBSolarWriter(t.Context(), client, "solar", testLogger())
 	err := writer.Flush(context.Background())
 	if err != nil {
 		t.Errorf("Flush() unexpected error: %v", err)
@@ -333,7 +333,7 @@ func TestSolarWriter_Flush(t *testing.T) {
 
 func TestSolarWriter_Close(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
+	writer := NewQuestDBSolarWriter(t.Context(), client, "solar", testLogger())
 	err := writer.Close()
 	if err != nil {
 		t.Errorf("Close() unexpected error: %v", err)
@@ -788,7 +788,7 @@ func (m *mockLineSenderWithCloseErr) Close(_ context.Context) error {
 
 func TestSolarWriter_StoreSolarData_WriteError(t *testing.T) {
 	client := newTestDBClientWith(&mockLineSender{atErr: errTest})
-	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
+	writer := NewQuestDBSolarWriter(t.Context(), client, "solar", testLogger())
 	data := domain.SolarData{
 		Gateway:      domain.SolarGateway{Serial: "serial"},
 		ProductionWh: 1000.0,

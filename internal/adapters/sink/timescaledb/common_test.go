@@ -72,14 +72,14 @@ func TestBuildDSN(t *testing.T) {
 	}
 }
 
-// expectApplied reports the highest schema version of any store (grid v2)
+// expectApplied reports the highest schema version of any store (solar v3)
 // as already applied so no DDL runs.
 func expectApplied(mock sqlmock.Sqlmock, component string) {
 	mock.ExpectExec("CREATE TABLE IF NOT EXISTS meterlogger_schema_migrations").
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery("SELECT COALESCE").
 		WithArgs(component).
-		WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(2))
+		WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(3))
 }
 
 // TestWiring exercises the delegation into sqlsink with the timescaledb
@@ -140,6 +140,13 @@ func TestFreshMigrationCreatesHypertables(t *testing.T) {
 	for range 15 {
 		mock.ExpectExec("ALTER TABLE").WillReturnResult(sqlmock.NewResult(0, 0))
 	}
+	mock.ExpectExec("INSERT INTO meterlogger_schema_migrations").
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	// Version 3 removes duplicate inverter rows and adds the key.
+	mock.ExpectBegin()
+	mock.ExpectExec("DELETE FROM m_inverters").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec("CREATE UNIQUE INDEX ON m_inverters").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
 	mock.ExpectExec("INSERT INTO meterlogger_schema_migrations").
 		WillReturnResult(sqlmock.NewResult(1, 1))
 

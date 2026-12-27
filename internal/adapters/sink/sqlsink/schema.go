@@ -225,6 +225,10 @@ func solarColumns() []column {
 // electrical columns sourced from /ivp/pdm/device_data.
 const solarInverterVersion = 2
 
+// solarInverterKeyVersion is the solar schema version that puts the natural key
+// on the inverter table.
+const solarInverterKeyVersion = 3
+
 // solarInverterColumnsV1 is the inverter table as created by migration version
 // 1. It must not change: version 2 adds the device_data columns on top of it.
 func solarInverterColumnsV1() []column {
@@ -268,6 +272,15 @@ func solarInverterDeviceColumns() []column {
 
 func solarInverterColumns() []column {
 	return append(solarInverterColumnsV1(), solarInverterDeviceColumns()...)
+}
+
+// solarInverterTable identifies a row by inverter and report time.
+func solarInverterTable(table string) keyedTable {
+	return keyedTable{
+		name:    table + "_inverters",
+		columns: solarInverterColumns(),
+		key:     []string{"ts", "inverter_serial"},
+	}
 }
 
 func ducoBoxGeneralColumns() []column {

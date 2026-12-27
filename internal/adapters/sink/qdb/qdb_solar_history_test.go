@@ -21,6 +21,7 @@ import (
 type fakeHTTPAPI struct {
 	answers map[string]string
 	written []string
+	queries []string
 	denied  bool
 }
 
@@ -34,6 +35,7 @@ func (f *fakeHTTPAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	f.queries = append(f.queries, r.URL.Query().Get("query"))
 	for fragment, answer := range f.answers {
 		if strings.Contains(r.URL.Query().Get("query"), fragment) {
 			if strings.Contains(answer, `"error"`) {
@@ -48,6 +50,11 @@ func (f *fakeHTTPAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func newHistoryStore(t *testing.T, api *fakeHTTPAPI) (*SolarHistoryStore, error) {
 	t.Helper()
+	return NewSolarHistoryStore(t.Context(), startHTTPAPI(t, api), "solar")
+}
+
+func startHTTPAPI(t *testing.T, api *fakeHTTPAPI) Config {
+	t.Helper()
 	server := httptest.NewServer(api)
 	t.Cleanup(server.Close)
 	host, port, err := net.SplitHostPort(server.Listener.Addr().String())
@@ -58,9 +65,7 @@ func newHistoryStore(t *testing.T, api *fakeHTTPAPI) (*SolarHistoryStore, error)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewSolarHistoryStore(
-		context.Background(), Config{Host: host, Port: portNumber, User: "admin", Password: "secret"}, "solar",
-	)
+	return Config{Host: host, HTTPPort: portNumber, User: "admin", Password: "secret"}
 }
 
 func summerDay(t *testing.T, samples int) domain.SolarDay {

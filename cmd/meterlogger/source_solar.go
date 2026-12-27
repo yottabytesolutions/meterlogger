@@ -29,7 +29,7 @@ func buildSolarSinks(
 	source := cfg.SolarSource()
 	return buildSourceSinks(ctx, l, healthSrv, dbs, source.Measurement,
 		func(c *qdb.DBClient, m string, l *slog.Logger) domain.SolarRepository {
-			return qdb.NewQuestDBSolarWriter(c, m, l)
+			return qdb.NewQuestDBSolarWriter(ctx, c, m, l)
 		},
 		func(c *mqtt.Client, m string, l *slog.Logger) domain.SolarRepository {
 			return mqtt.NewSolarWriter(c, m, source.ScrapeInterval, l)
@@ -65,7 +65,7 @@ func newSolarReader(gateway string, l *slog.Logger) (domain.SolarReader, error) 
 func newSolarHistoryStore(ctx context.Context, l *slog.Logger, measurement string) *qdb.SolarHistoryStore {
 	store, err := qdb.NewSolarHistoryStore(ctx, qdb.Config{
 		Host:     cfg.QuestDB.Host,
-		Port:     cfg.QuestDB.HTTPPort,
+		HTTPPort: cfg.QuestDB.HTTPPort,
 		User:     cfg.QuestDB.User,
 		Password: cfg.QuestDB.Password,
 	}, measurement)

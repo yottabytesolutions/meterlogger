@@ -2,6 +2,7 @@ package qdb
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 
@@ -25,17 +26,12 @@ func (w *SolarWriter) StoreSolarData(ctx context.Context, data domain.SolarData)
 			Int64Column("PanelCount", int64(data.PanelCount)).
 			At(ctx, data.ReadingTime)
 	})
-	if err != nil {
-		w.logger.ErrorContext(ctx, "error writing data", slog.Any("error", err))
-	}
 
+	errs := []error{err}
 	for _, inverter := range data.Inverters {
-		inverterErr := w.storeInverter(ctx, data.Gateway.Serial, inverter)
-		if inverterErr != nil {
-			w.logger.ErrorContext(ctx, "error writing inverter data", slog.Any("error", inverterErr))
-		}
+		errs = append(errs, w.storeInverter(ctx, data.Gateway.Serial, inverter))
 	}
-	return err
+	return errors.Join(errs...)
 }
 
 func (w *SolarWriter) storeInverter(ctx context.Context, envoySerial string, inverter domain.InverterDetails) error {
@@ -73,11 +69,18 @@ func (w *SolarWriter) Flush(ctx context.Context) error {
 	return w.client.Flush(ctx)
 }
 
+// NewQuestDBSolarWriter creates a solar writer. Without access to the HTTP API
+// it still works, but a retry can then store an inverter report twice.
 func NewQuestDBSolarWriter(
+	ctx context.Context,
 	client *DBClient,
 	table string,
 	logger *slog.Logger,
 ) *SolarWriter {
+	err := newSQLAPI(client.cfg).replaceRowsByKey(ctx, table+"_inverters", "InverterSerialNumber")
+	if err != nil {
+		logger.WarnContext(ctx, "questdb: cannot prevent duplicate inverter rows", slog.Any("error", err))
+	}
 	return &SolarWriter{
 		client: client,
 		table:  table,

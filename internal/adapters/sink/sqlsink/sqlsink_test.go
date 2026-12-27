@@ -26,15 +26,38 @@ type dialectCase struct {
 	dialect      sqlsink.Dialect
 	versionQuery string
 	hypertable   bool
+	// transactional tells that addKey runs in one transaction.
+	transactional bool
+	// addKey holds the statements that put the key on table m_inverters, if the
+	// dialect supports that.
+	addKey []string
+}
+
+func postgresAddKey() []string {
+	return []string{
+		"DELETE FROM m_inverters older USING m_inverters newer",
+		`CREATE UNIQUE INDEX ON m_inverters \("ts", "inverter_serial"\)`,
+	}
 }
 
 func dialectCases() []dialectCase {
 	return []dialectCase{
-		{prefix: "postgres", dialect: sqlsink.PostgresDialect(), versionQuery: coalesceQuery},
-		{prefix: "mysql", dialect: sqlsink.MySQLDialect(), versionQuery: coalesceQuery},
+		{
+			prefix: "postgres", dialect: sqlsink.PostgresDialect(), versionQuery: coalesceQuery,
+			transactional: true, addKey: postgresAddKey(),
+		},
+		{prefix: "mysql", dialect: sqlsink.MySQLDialect(), versionQuery: coalesceQuery, addKey: []string{
+			"DROP TABLE IF EXISTS m_inverters_keyed, m_inverters_unkeyed",
+			"CREATE TABLE m_inverters_keyed LIKE m_inverters",
+			"ALTER TABLE m_inverters_keyed ADD UNIQUE KEY",
+			"REPLACE INTO m_inverters_keyed SELECT \\* FROM m_inverters",
+			"RENAME TABLE m_inverters TO m_inverters_unkeyed, m_inverters_keyed TO m_inverters",
+			"DROP TABLE m_inverters_unkeyed",
+		}},
 		{
 			prefix: "timescaledb", dialect: sqlsink.TimescaleDBDialect(),
 			versionQuery: coalesceQuery, hypertable: true,
+			transactional: true, addKey: postgresAddKey(),
 		},
 		{prefix: "tdengine", dialect: sqlsink.TDEngineDialect(), versionQuery: "SELECT MAX"},
 	}
@@ -87,6 +110,20 @@ func expectMigrationFull(mock sqlmock.Sqlmock, dc dialectCase, component string,
 		WillReturnResult(sqlmock.NewResult(1, 1))
 }
 
+func expectAddKey(mock sqlmock.Sqlmock, dc dialectCase) {
+	if dc.transactional {
+		mock.ExpectBegin()
+	}
+	for _, statement := range dc.addKey {
+		mock.ExpectExec(statement).WillReturnResult(sqlmock.NewResult(0, 0))
+	}
+	if dc.transactional {
+		mock.ExpectCommit()
+	}
+	mock.ExpectExec("INSERT INTO meterlogger_schema_migrations").
+		WillReturnResult(sqlmock.NewResult(1, 1))
+}
+
 // expectMigrationAppliedAt expects the ledger to report version as already
 // applied, so no DDL runs.
 func expectMigrationAppliedAt(mock sqlmock.Sqlmock, dc dialectCase, component string, version int) {
@@ -103,6 +140,9 @@ func expectMigrationAlreadyApplied(mock sqlmock.Sqlmock, dc dialectCase, compone
 
 // latestGridVersion is the current grid schema version (peak demand columns).
 const latestGridVersion = 2
+
+// latestSolarVersion is the current solar schema version (inverter key).
+const latestSolarVersion = 3
 
 func TestDB_Name(t *testing.T) {
 	for _, dc := range dialectCases() {
@@ -148,6 +188,7 @@ func TestMigrationComponentKeys(t *testing.T) {
 		kind       string
 		tableCount int
 		alterCount int
+		keyed      bool
 		construct  func(ctx context.Context, db *sqlsink.DB) error
 	}
 	stores := []storeCase{
@@ -171,10 +212,16 @@ func TestMigrationComponentKeys(t *testing.T) {
 			_, err := sqlsink.NewThermalStore(ctx, db, "m", testLogger())
 			return err
 		}},
-		{kind: "solar", tableCount: 2, alterCount: 15, construct: func(ctx context.Context, db *sqlsink.DB) error {
-			_, err := sqlsink.NewSolarStore(ctx, db, "m", testLogger())
-			return err
-		}},
+		{
+			kind:       "solar",
+			tableCount: 2,
+			alterCount: 15,
+			keyed:      true,
+			construct: func(ctx context.Context, db *sqlsink.DB) error {
+				_, err := sqlsink.NewSolarStore(ctx, db, "m", testLogger())
+				return err
+			},
+		},
 		{kind: "duco", tableCount: 4, construct: func(ctx context.Context, db *sqlsink.DB) error {
 			_, err := sqlsink.NewDucoStore(ctx, db, "m", testLogger())
 			return err
@@ -186,6 +233,9 @@ func TestMigrationComponentKeys(t *testing.T) {
 				db, mock := testDB(t, dc.dialect)
 				component := dc.prefix + "_" + sc.kind + "_m"
 				expectMigrationFull(mock, dc, component, sc.tableCount, sc.alterCount)
+				if sc.keyed && dc.addKey != nil {
+					expectAddKey(mock, dc)
+				}
 				if err := sc.construct(context.Background(), db); err != nil {
 					t.Fatalf("construct: %v", err)
 				}

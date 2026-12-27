@@ -19,7 +19,7 @@ func TestPostgresSink(t *testing.T) {
 		User:     p.User,
 		Password: p.Password,
 		Database: p.Database,
-		SSLMode:  "disable",
+		SSLMode:  sslDisabled,
 	}
 	ctors := sqlSinkCtors{
 		heat:  postgres.NewHeatStore,

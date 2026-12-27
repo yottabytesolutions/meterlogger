@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/yottabytesolutions/meterlogger/internal/adapters/schemastore"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
@@ -19,24 +20,31 @@ type SolarStore struct {
 
 // NewSolarStore creates and migrates a SolarStore. Version 1 creates the solar
 // and inverter tables; version 2 adds the per-panel device_data columns to the
-// inverter table.
+// inverter table; version 3 puts the natural key on it, if
+// the dialect supports that.
 func NewSolarStore(ctx context.Context, db *DB, table string, logger *slog.Logger) (*SolarStore, error) {
+	inverters := solarInverterTable(table)
 	tables := []migrationTable{
 		{name: table, columns: solarColumns()},
-		{name: table + "_inverters", columns: solarInverterColumnsV1()},
+		{name: inverters.name, columns: solarInverterColumnsV1()},
 	}
-	deviceCols := addColumnsMigration(
+	upgrades := []schemastore.Migration{addColumnsMigration(
 		db.dialect, db.db, solarInverterVersion,
-		"add inverter device_data columns", table+"_inverters", solarInverterDeviceColumns(),
-	)
-	if err := migrate(ctx, db, "solar", table, "create solar tables", tables, logger, deviceCols); err != nil {
+		"add inverter device_data columns", inverters.name, solarInverterDeviceColumns(),
+	)}
+	if db.dialect.addKey != nil {
+		upgrades = append(upgrades, addKeyMigration(
+			db.dialect, db.db, solarInverterKeyVersion, "replace inverter rows with the same key", inverters,
+		))
+	}
+	if err := migrate(ctx, db, "solar", table, "create solar tables", tables, logger, upgrades...); err != nil {
 		return nil, err
 	}
 	return &SolarStore{
 		db:             db,
 		table:          table,
 		insert:         insertSQL(db.dialect, table, solarColumns()),
-		insertInverter: insertSQL(db.dialect, table+"_inverters", solarInverterColumns()),
+		insertInverter: inverters.insertSQL(db.dialect),
 		logger:         logger,
 	}, nil
 }

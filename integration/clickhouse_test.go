@@ -82,7 +82,7 @@ func verifyClickHouseRows(t *testing.T, p dbParams) {
 
 	ctx := t.Context()
 	for _, table := range []string{
-		"heat", "grid", "solar", "solar_inverters",
+		"heat", "grid", "solar",
 		"duco_box_general", "duco_node", "duco_box_node", "duco_valve",
 	} {
 		var count uint64

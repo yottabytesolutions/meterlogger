@@ -82,6 +82,7 @@ type DBClient struct {
 type Config struct {
 	Host     string
 	Port     int
+	HTTPPort int
 	User     string
 	Password string
 

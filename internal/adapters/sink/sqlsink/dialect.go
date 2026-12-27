@@ -36,6 +36,11 @@ type Dialect struct {
 	quoteChar   string
 	newMigrator func(db *sql.DB, logger *slog.Logger) migrator
 	postCreate  func(ctx context.Context, db *sql.DB, table string) error
+	// addKey puts the key on a table that exists without it. Nil when the
+	// dialect does not support keyed tables; onConflict is then nil too.
+	addKey func(ctx context.Context, d Dialect, db *sql.DB, t keyedTable) error
+	// onConflict completes an INSERT, so that it replaces the row with the same key.
+	onConflict func(d Dialect, t keyedTable) string
 }
 
 func (d Dialect) placeholders(n int) string {
@@ -129,6 +134,8 @@ func PostgresDialect() Dialect {
 		quoteChar:   `"`,
 		newMigrator: newSQLMigrator(schemastore.DollarPlaceholder),
 		postCreate:  nil,
+		addKey:      postgresAddKey,
+		onConflict:  postgresOnConflict,
 	}
 }
 
@@ -163,6 +170,8 @@ func MySQLDialect() Dialect {
 		quoteChar:   "`",
 		newMigrator: newSQLMigrator(schemastore.QuestionPlaceholder),
 		postCreate:  nil,
+		addKey:      mysqlAddKey,
+		onConflict:  mysqlOnConflict,
 	}
 }
 
@@ -180,6 +189,8 @@ func TDEngineDialect() Dialect {
 			return schemastore.NewTDEngineMigrator(db, logger)
 		},
 		postCreate: nil,
+		addKey:     nil,
+		onConflict: nil,
 	}
 }
 

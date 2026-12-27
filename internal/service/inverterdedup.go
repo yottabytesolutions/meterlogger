@@ -19,9 +19,8 @@ import (
 // State is in memory, keyed by inverter serial number, and resets when the
 // process restarts. After a restart the first poll writes the current report
 // for each panel once, even if that report is unchanged from before the
-// restart. That is a bounded, at-most-once-per-panel-per-restart duplicate at
-// the panel's true report time, not a correctness problem for downstream
-// last-value or time-bucketed queries.
+// restart. The sinks replace a row with the same report time and serial number, so
+// this only saves writes.
 type inverterDeduplicator struct {
 	lastReport map[string]time.Time
 }

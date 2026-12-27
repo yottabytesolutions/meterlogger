@@ -106,6 +106,7 @@ func newQuestDBClient(
 	client, err := qdb.NewDBClient(ctx, qdb.Config{
 		Host:           cfg.QuestDB.Host,
 		Port:           cfg.QuestDB.Port,
+		HTTPPort:       cfg.QuestDB.HTTPPort,
 		User:           cfg.QuestDB.User,
 		Password:       cfg.QuestDB.Password,
 		MaxBufferBytes: cfg.QuestDB.MaxBufferBytes,

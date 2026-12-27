@@ -118,7 +118,7 @@ QuestDB:
   Enabled: true
   Host: questdb              # hostname or IP
   Port: 9009                 # ILP (InfluxDB line protocol) TCP port
-  HTTPPort: 9000             # HTTP API, only used by the solar backfill
+  HTTPPort: 9000             # HTTP API, only used for solar
   User: admin
   Password: quest
   MaxBufferBytes: 4194304    # hold up to 4 MiB of rows in memory while QuestDB
@@ -627,7 +627,7 @@ includes that energy. Use the daily table for energy. The ECU has no history per
 | `QuestDB.Enabled`        | bool   | `false`   | Must be set explicitly                                 |
 | `QuestDB.Host`           | string |           | Hostname or IP                                         |
 | `QuestDB.Port`           | int    | 9009      | ILP TCP port                                           |
-| `QuestDB.HTTPPort`       | int    | 9000      | HTTP API port, only used by the solar backfill         |
+| `QuestDB.HTTPPort`       | int    | 9000      | HTTP API port, only used for solar                     |
 | `QuestDB.User`           | string |           |                                                        |
 | `QuestDB.Password`       | string |           |                                                        |
 | `QuestDB.MaxBufferBytes` | int    | `4194304` | Write buffer held during an outage; `0` disables it    |

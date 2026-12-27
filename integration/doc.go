@@ -15,6 +15,7 @@
 //	<PREFIX>_PASSWORD  optional, defaults to "meterpass" ("" for ClickHouse)
 //	<PREFIX>_DB        optional, defaults to "meterlogger"
 //
-// TDEngine and QuestDB are deliberately not covered here: neither has a
-// reliable official service-container setup for CI.
+// TestQuestDBInverterKey (prefix QUESTDB, plus QUESTDB_HTTP_PORT) is for local
+// runs only, and TDEngine is not covered: neither has a reliable official
+// service-container setup for CI.
 package integration
