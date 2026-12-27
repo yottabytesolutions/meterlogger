@@ -290,7 +290,7 @@ Enphase:
 APsystems:
   Enabled: false
   Measurement: solar
-  ECUURL: http://192.168.1.50
+  ECUURL: http://ecu.example.lan
   ScrapeInterval: 1m # the ECU refreshes every 5 minutes; unchanged rows are skipped
   Backfill: false # copy the history the ECU remembers to QuestDB
 
@@ -581,10 +581,13 @@ An alternative to Enphase for the `solar` source. Enabling both is a configurati
 | Key                        | Type     | Default | Notes                                       |
 |----------------------------|----------|---------|---------------------------------------------|
 | `APsystems.Enabled`        | bool     | `false` | Set `true` to activate                      |
-| `APsystems.ECUURL`         | string   |         | Base URL of the ECU, e.g. `http://10.0.0.5` |
+| `APsystems.ECUURL`         | string   |         | Base URL of the ECU, by hostname or IP      |
 | `APsystems.ScrapeInterval` | duration | `1m`    | The ECU itself refreshes every 5 minutes    |
 | `APsystems.Measurement`    | string   | `solar` | Table name in all enabled sinks             |
 | `APsystems.Backfill`       | bool     | `false` | Copy the history of the ECU to QuestDB      |
+
+An ECU that uses DHCP does not send a hostname. Reserve an address for it in the DHCP server, with a
+name if the server supports that, so `ECUURL` stays valid.
 
 With `Backfill` on, every day the ECU remembers and QuestDB lacks is copied at startup and every
 night at 01:00. The live readings continue meanwhile. The first run reads one day at a time and can

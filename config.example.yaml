@@ -226,7 +226,7 @@ Enphase:
 APsystems:
   Enabled: false
   Measurement: solar
-  ECUURL: http://192.168.1.50
+  ECUURL: http://ecu.example.lan
   ScrapeInterval: 1m # the ECU refreshes every 5 minutes; unchanged rows are skipped
   Backfill: false # copy the history the ECU remembers to QuestDB
 
