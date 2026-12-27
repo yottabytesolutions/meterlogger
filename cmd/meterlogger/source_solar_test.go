@@ -40,11 +40,11 @@ func TestSolarMeter_TerminatesOnECUInOtherLanguage(t *testing.T) {
 	}))
 	t.Cleanup(ecu.Close)
 
-	availability := service.NewDeviceAvailability("solar gateway")
 	svc := service.NewSolarLoggingService(
 		apsystems.NewECUReader(ecu.URL, testLogger()), stdout.NewStdoutStore(testLogger()),
 		time.Millisecond, time.Hour, testLogger(),
-	).WithAvailability(availability)
+	)
+	availability := svc.Availability()
 	go svc.Start(t.Context())
 
 	select {

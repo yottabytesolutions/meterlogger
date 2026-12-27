@@ -114,17 +114,11 @@ func runSolarMeter(
 		backfill.Go(func() { runSolarBackfill(ctx, l, readers.history, source.Measurement) })
 	}
 
-	availability := service.NewDeviceAvailability("solar gateway")
+	solar := service.NewSolarLoggingService(
+		readers.live, repo, source.ScrapeInterval, cfg.FlushInterval, l,
+	).WithMetrics(appMetrics)
 	if healthSrv != nil {
-		healthSrv.Register(availability)
+		healthSrv.Register(solar.Availability())
 	}
-	startService(
-		ctx, l, "Solar Meter", service.NewSolarLoggingService(
-			readers.live,
-			repo,
-			source.ScrapeInterval,
-			cfg.FlushInterval,
-			l,
-		).WithMetrics(appMetrics).WithAvailability(availability),
-	)
+	startService(ctx, l, "Solar Meter", solar)
 }

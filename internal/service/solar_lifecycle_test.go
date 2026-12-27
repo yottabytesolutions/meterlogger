@@ -108,11 +108,13 @@ func TestSolarLoggingService_OutageFailsReadinessUntilTheGatewayAnswers(t *testi
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				availability := NewDeviceAvailability("solar gateway")
+				reader := &mockSolarReader{readErr: tt.readErr}
+				svc := NewSolarLoggingService(reader, &mockSolarRepo{}, time.Minute, time.Hour, testLogger())
+				availability := svc.Availability()
 				if tt.inOutage {
 					reportOutage(availability)
 				}
-				pollSolarGateway(t, availability, tt.readErr, tt.polls)
+				pollSolarGateway(t, svc, tt.polls)
 
 				err := availability.Check(t.Context())
 				if (err == nil) != tt.wantReady {
@@ -135,11 +137,8 @@ func reportOutage(availability *DeviceAvailability) {
 	}
 }
 
-func pollSolarGateway(t *testing.T, availability *DeviceAvailability, readErr error, polls int) {
+func pollSolarGateway(t *testing.T, svc *SolarLoggingService, polls int) {
 	t.Helper()
-	reader := &mockSolarReader{readErr: readErr}
-	svc := NewSolarLoggingService(reader, &mockSolarRepo{}, time.Minute, time.Hour, testLogger()).
-		WithAvailability(availability)
 	ctx, cancel := context.WithCancel(t.Context())
 	go svc.Start(ctx)
 	time.Sleep(time.Duration(polls)*time.Minute + time.Second)

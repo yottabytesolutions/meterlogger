@@ -108,13 +108,13 @@ func (s *SolarBackfillService) readArchive(
 // backfillRun counts what happened to the days of one run.
 type backfillRun struct {
 	copied, unusable, unread int
-	// unreadInARow ends the run: the gateway is down, not one request.
-	unreadInARow int
+	unreadInARow             int
 }
 
 // copyDays lets no single day block the others. An unusable day is recorded
 // against that day. A day the gateway did not answer for is left for the next
-// run, which then comes soon. Any other error ends the run.
+// run, which then comes soon; several of those in a row end this one. So does
+// any other error.
 func (s *SolarBackfillService) copyDays(
 	ctx context.Context, history domain.SolarHistory, days []domain.Date,
 ) (backfillRun, error) {
@@ -129,7 +129,7 @@ func (s *SolarBackfillService) copyDays(
 			run.unusable++
 			run.unreadInARow = 0
 			err = s.recordFailure(ctx, history, date, err)
-		case errors.Is(err, domain.ErrDeviceUnavailable) && run.unreadInARow+1 < maxUnreadDaysInARow:
+		case errors.Is(err, domain.ErrDeviceUnavailable):
 			run.unread++
 			run.unreadInARow++
 			s.logger.WarnContext(ctx, "solar backfill left a day for the next run",
@@ -138,6 +138,9 @@ func (s *SolarBackfillService) copyDays(
 		}
 		if err != nil {
 			return run, err
+		}
+		if run.unreadInARow == maxUnreadDaysInARow {
+			break
 		}
 	}
 	if run.unread > 0 {

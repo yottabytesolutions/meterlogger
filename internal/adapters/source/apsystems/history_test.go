@@ -93,9 +93,7 @@ func TestReadSolarDay(t *testing.T) {
 			fmt.Sprintf(`{"power":[{"time":%[1]d,"each_system_power":9},{"time":%[1]d,"each_system_power":8}],
 				"today_energy":"1"}`, date.Start(loc).UnixMilli()), 0, 0, "two samples",
 		},
-		"not JSON":    {"<html>", 0, 0, "parse " + dayPath},
-		"no total":    {`{"power":[]}`, 0, 0, "parse production"},
-		"empty reply": {"", 0, 0, "parse " + dayPath},
+		"no total": {`{"power":[]}`, 0, 0, "parse production"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -127,6 +125,25 @@ func TestReadSolarDay_StopsWhileWaiting(t *testing.T) {
 	}
 }
 
+func TestReadSolarDay_AnswerThatIsNotJSONSaysNothingAboutTheDay(t *testing.T) {
+	date := domain.Date{Year: 2026, Month: time.June, Day: 21}
+	tests := map[string]func(path string) string{
+		"error page":         func(string) string { return "<html>" },
+		"empty reply":        func(string) string { return "" },
+		"truncated":          func(string) string { return `{"power":[{"time":17` },
+		"day list is absent": func(path string) string { return map[string]string{dayPath: noDataDay}[path] },
+	}
+	for name, answer := range tests {
+		t.Run(name, func(t *testing.T) {
+			reader := serveHistory(t, func(path, _, _ string) string { return answer(path) })
+			_, err := reader.ReadSolarDay(context.Background(), date, amsterdam(t))
+			if !errors.Is(err, domain.ErrDeviceUnavailable) || errors.Is(err, domain.ErrSolarDayUnusable) {
+				t.Errorf("error = %v, want the gateway unavailable and the day not unusable", err)
+			}
+		})
+	}
+}
+
 func TestReadSolarDay_ConfirmsEmptyDay(t *testing.T) {
 	tests := map[string]struct {
 		listed  string
@@ -139,7 +156,6 @@ func TestReadSolarDay_ConfirmsEmptyDay(t *testing.T) {
 			`{"energy":[{"date":"2026-06-20","energy":9},{"date":"2026-06-21","energy":9}]}`,
 			true,
 		},
-		"list unavailable": {"", true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

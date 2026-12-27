@@ -43,7 +43,7 @@ func NewSolarLoggingService(
 		logger:        logger,
 		metrics:       metrics.NewNoop(),
 		stored:        storedReadings{},
-		availability:  NewDeviceAvailability("solar gateway"),
+		availability:  newDeviceAvailability("solar gateway"),
 	}
 }
 
@@ -53,11 +53,9 @@ func (s *SolarLoggingService) WithMetrics(m *metrics.Metrics) *SolarLoggingServi
 	return s
 }
 
-// WithAvailability makes the service report gateway outages to a, which the
-// caller registers as a readiness check.
-func (s *SolarLoggingService) WithAvailability(a *DeviceAvailability) *SolarLoggingService {
-	s.availability = a
-	return s
+// Availability is the readiness check that fails while the gateway is out.
+func (s *SolarLoggingService) Availability() *DeviceAvailability {
+	return s.availability
 }
 
 func (s *SolarLoggingService) Start(ctx context.Context) {

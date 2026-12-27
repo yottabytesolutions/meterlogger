@@ -187,8 +187,8 @@ func postHistory[T any](ctx context.Context, r *ECUReader, path string, form url
 		return response, err
 	}
 	if err = json.Unmarshal(body, &response); err != nil {
-		return response, fmt.Errorf("%w: parse %s for %s: %w",
-			domain.ErrSolarDayUnusable, path, form.Get("date"), err)
+		return response, fmt.Errorf("%w: %s for %s is not the expected JSON: %w",
+			domain.ErrDeviceUnavailable, path, form.Get("date"), err)
 	}
 	return response, nil
 }

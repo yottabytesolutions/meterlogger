@@ -62,7 +62,7 @@ func (a *sqlAPI) query(ctx context.Context, sql string) ([][]json.RawMessage, er
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSQLResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("questdb: read response: %w", err)
+		return nil, fmt.Errorf("questdb: %w: read response: %w", errNoAnswer, err)
 	}
 	if len(body) > maxSQLResponseBytes {
 		return nil, fmt.Errorf("questdb: response exceeds %d bytes", maxSQLResponseBytes)

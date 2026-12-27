@@ -39,7 +39,11 @@ type tableDef struct {
 
 func (t tableDef) key() []string { return []string{schemastore.ColumnTime, t.device} }
 
-func (t tableDef) keyName() string { return t.name + "_key" }
+// keyName leaves out the schema of a qualified table name: an index name
+// cannot carry one.
+func (t tableDef) keyName() string {
+	return t.name[strings.LastIndexByte(t.name, '.')+1:] + "_key"
+}
 
 func (t tableDef) columnNames() []string {
 	names := make([]string, len(t.columns))

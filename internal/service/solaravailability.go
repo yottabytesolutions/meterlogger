@@ -21,7 +21,7 @@ type DeviceAvailability struct {
 	lastErr error
 }
 
-func NewDeviceAvailability(name string) *DeviceAvailability {
+func newDeviceAvailability(name string) *DeviceAvailability {
 	return &DeviceAvailability{name: name}
 }
 
