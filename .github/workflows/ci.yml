@@ -21,6 +21,7 @@ permissions:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -45,14 +46,31 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Set up Go
+        id: go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: go.mod
+          # The cache of setup-go has one key for all jobs, and the first job
+          # to finish writes it. That is lint, whose build cache holds nothing
+          # built for the race detector, so the tests compiled every
+          # dependency again. The tests keep their own cache below.
+          cache: false
+
+      - name: Restore the module and race build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-test-race-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-test-race-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
 
       - name: Run tests
         run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
@@ -71,9 +89,8 @@ jobs:
 
   docker:
     needs: [ lint, test ]
-    # Push events only: pull requests get no registry credentials.
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
@@ -92,15 +109,45 @@ jobs:
             type=sha,format=long
 
       - name: Set up Docker Buildx
+        id: buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
+      # The Dockerfile keeps the Go module and build caches in cache mounts,
+      # which the layer cache does not contain. These two steps carry them
+      # from one run to the next, so only changed packages are compiled.
+      - name: Restore the Go caches of the image build
+        id: mounts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          # Outside the workspace, which is the build context.
+          path: ${{ runner.temp }}/docker-cache-mounts
+          key: docker-go-${{ hashFiles('Dockerfile', 'go.sum') }}
+          restore-keys: |
+            docker-go-
+
+      - name: Put the Go caches in the builder
+        uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723  # v3.4.0
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          cache-map: |
+            {
+              "${{ runner.temp }}/docker-cache-mounts/go-mod": "/go/pkg/mod",
+              "${{ runner.temp }}/docker-cache-mounts/go-build-amd64": {"target": "/root/.cache/go-build", "id": "gobuild-amd64"},
+              "${{ runner.temp }}/docker-cache-mounts/go-build-arm64": {"target": "/root/.cache/go-build", "id": "gobuild-arm64"}
+            }
+          skip-extraction: ${{ steps.mounts.outputs.cache-hit }}
+
+      # Pull requests build the image without publishing it. They get no
+      # registry credentials.
       - name: Login to Docker Hub
+        if: github.event_name == 'push'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_ACCESSTOKEN }}
 
       - name: Login to GitHub Container Registry
+        if: github.event_name == 'push'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ghcr.io
@@ -111,11 +158,13 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
-          push: true
+          push: ${{ github.event_name == 'push' }}
           platforms: linux/amd64,linux/arm64
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
           # Supply chain attestations: SBOM + max-mode provenance, attached
           # to the image manifest so Docker Hub can show the build origin
           # and dependency inventory.

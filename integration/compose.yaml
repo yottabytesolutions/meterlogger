@@ -1,0 +1,70 @@
+# The databases of the integration tests. CI starts them with
+# `docker compose -f integration/compose.yaml up --detach --wait`,
+# which also works locally. Ports match the defaults in doc.go, except
+# TimescaleDB (5433) and the QuestDB HTTP API (9010): PostgreSQL and
+# ClickHouse hold 5432 and 9000.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: meter
+      POSTGRES_PASSWORD: meterpass
+      POSTGRES_DB: meterlogger
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "meter", "-d", "meterlogger"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  timescaledb:
+    image: timescale/timescaledb:latest-pg17
+    environment:
+      POSTGRES_USER: meter
+      POSTGRES_PASSWORD: meterpass
+      POSTGRES_DB: meterlogger
+    ports: ["5433:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "meter", "-d", "meterlogger"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  mysql:
+    image: mysql:8
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpass
+      MYSQL_USER: meter
+      MYSQL_PASSWORD: meterpass
+      MYSQL_DATABASE: meterlogger
+    ports: ["3306:3306"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-prootpass", "--silent"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24
+    environment:
+      CLICKHOUSE_DB: meterlogger
+    ports: ["9000:9000"]
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  tdengine:
+    image: tdengine/tdengine:3.3.6.13
+    ports: ["6041:6041"]
+    healthcheck:
+      test: ["CMD", "taos", "-s", "SHOW DATABASES"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  # The image has no health check command. The workflow waits for the HTTP API.
+  questdb:
+    image: questdb/questdb:10.4.0
+    ports: ["9009:9009", "9010:9000"]
