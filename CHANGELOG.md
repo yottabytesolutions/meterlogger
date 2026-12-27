@@ -27,6 +27,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `probe --source solar` prints the gateway serial as `Gateway.Serial` instead of
   `EnvoySerial`, next to the manufacturer, model and available inverter metrics. Database
   columns, MQTT topics and MQTT payloads are unchanged.
+- Upgrade Go to 1.27.5 and all Go dependencies with available releases, including
+  ClickHouse v2.53.0, MySQL v1.11.0, pgx v5.14.1, paho MQTT v1.5.2, jwt v5.4.0,
+  OpenTelemetry v1.48.0 and gRPC v1.86.0.
+- Upgrade golangci-lint to v2.16.0.
+
+### Security
+- Go 1.27.5 and `golang.org/x/net` v0.65.0 fix the `net/http` and `mime/multipart`
+  advisories GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052.
 
 ### Fixed
 - Solar polling no longer terminates the process when the gateway drops connections, sends

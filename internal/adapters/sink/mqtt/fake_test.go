@@ -84,6 +84,7 @@ func (f *fakePaho) SubscribeMultiple(map[string]byte, paho.MessageHandler) paho.
 }
 func (f *fakePaho) Unsubscribe(...string) paho.Token        { return &fakeToken{} }
 func (f *fakePaho) AddRoute(string, paho.MessageHandler)    {}
+func (f *fakePaho) DeleteRoute(string)                      {}
 func (f *fakePaho) OptionsReader() paho.ClientOptionsReader { return paho.ClientOptionsReader{} }
 
 // byTopic returns every recorded publication whose topic matches exactly.
