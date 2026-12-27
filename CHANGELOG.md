@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-27
+
 ### Added
 - APsystems ECU support for the `solar` source: system power, lifetime production and
   per-channel power, AC voltage, frequency and temperature, read from the ECU's local web
