@@ -63,7 +63,12 @@ func newSolarReader(gateway string, l *slog.Logger) (domain.SolarReader, error) 
 }
 
 func newSolarHistoryStore(ctx context.Context, l *slog.Logger, measurement string) *qdb.SolarHistoryStore {
-	store, err := qdb.NewSolarHistoryStore(ctx, cfg.QuestDB.Host, cfg.QuestDB.HTTPPort, measurement)
+	store, err := qdb.NewSolarHistoryStore(ctx, qdb.Config{
+		Host:     cfg.QuestDB.Host,
+		Port:     cfg.QuestDB.HTTPPort,
+		User:     cfg.QuestDB.User,
+		Password: cfg.QuestDB.Password,
+	}, measurement)
 	if err != nil {
 		l.ErrorContext(ctx, "questdb history store init failed", slog.Any("error", err))
 		osExit(1)

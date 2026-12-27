@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   section; it replaces `Enphase` in a process, the two cannot be combined.
 - `APsystems.Backfill` copies the history an ECU remembers to QuestDB: power every five
   minutes and production per day, at startup and every night. It uses the QuestDB HTTP API on
-  the new `QuestDB.HTTPPort`. Off by default.
+  the new `QuestDB.HTTPPort`, with the credentials of the `QuestDB` section. Off by default.
 - Live inverter sensors in Home Assistant expire after three missed reports, so they no longer
   show their last value all night.
 

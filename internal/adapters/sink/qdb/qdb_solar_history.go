@@ -29,18 +29,23 @@ const historyRequestTimeout = 10 * time.Second
 // tables are deduplicated, so storing a day again replaces it.
 type SolarHistoryStore struct {
 	address      string
+	user         string
+	password     string
 	client       *http.Client
 	powerTable   string
 	energyTable  string
 	failureTable string
 }
 
-// NewSolarHistoryStore creates the tables if they do not exist.
+// NewSolarHistoryStore creates the tables if they do not exist. The port in cfg
+// is the one of the HTTP API.
 func NewSolarHistoryStore(
-	ctx context.Context, host string, httpPort int, measurement string,
+	ctx context.Context, cfg Config, measurement string,
 ) (*SolarHistoryStore, error) {
 	s := &SolarHistoryStore{
-		address:      net.JoinHostPort(host, strconv.Itoa(httpPort)),
+		address:      net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
+		user:         cfg.User,
+		password:     cfg.Password,
 		client:       &http.Client{Timeout: historyRequestTimeout},
 		powerTable:   measurement + "_power",
 		energyTable:  measurement + "_energy_daily",
@@ -228,7 +233,8 @@ func (s *SolarHistoryStore) storeSamples(ctx context.Context, day domain.SolarDa
 
 func (s *SolarHistoryStore) write(ctx context.Context, build func(sender qdbclient.LineSender) error) error {
 	sender, err := qdbclient.NewLineSender(
-		ctx, qdbclient.WithHttp(), qdbclient.WithAddress(s.address), qdbclient.WithAutoFlushDisabled(),
+		ctx, qdbclient.WithHttp(), qdbclient.WithAddress(s.address),
+		qdbclient.WithBasicAuth(s.user, s.password), qdbclient.WithAutoFlushDisabled(),
 	)
 	if err != nil {
 		return fmt.Errorf("questdb: create sender: %w", err)
@@ -247,6 +253,7 @@ func (s *SolarHistoryStore) query(ctx context.Context, sql string) ([][]json.Raw
 	if err != nil {
 		return nil, fmt.Errorf("questdb: build request: %w", err)
 	}
+	req.SetBasicAuth(s.user, s.password)
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("questdb: %w", err)

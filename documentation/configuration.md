@@ -591,7 +591,8 @@ name if the server supports that, so `ECUURL` stays valid.
 
 With `Backfill` on, every day the ECU remembers and QuestDB lacks is copied at startup and every
 night at 01:00. The live readings continue meanwhile. The first run reads one day at a time and can
-take hours; it continues where it stopped after a restart. It writes three tables:
+take hours; it continues where it stopped after a restart. It uses the QuestDB HTTP API with
+`QuestDB.User` and `QuestDB.Password`, and writes three tables:
 
 - `<Measurement>_power`: the system power every 5 minutes.
 - `<Measurement>_energy_daily`: the production per day. `ProductionWattHours` is empty for a day

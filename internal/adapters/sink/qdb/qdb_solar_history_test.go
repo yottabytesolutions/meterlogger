@@ -21,9 +21,13 @@ import (
 type fakeHTTPAPI struct {
 	answers map[string]string
 	written []string
+	denied  bool
 }
 
 func (f *fakeHTTPAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if user, password, ok := r.BasicAuth(); !ok || user != "admin" || password != "secret" {
+		f.denied = true
+	}
 	if r.Method == http.MethodPost {
 		body, _ := io.ReadAll(r.Body)
 		f.written = append(f.written, strings.Split(strings.TrimSpace(string(body)), "\n")...)
@@ -54,7 +58,9 @@ func newHistoryStore(t *testing.T, api *fakeHTTPAPI) (*SolarHistoryStore, error)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewSolarHistoryStore(context.Background(), host, portNumber, "solar")
+	return NewSolarHistoryStore(
+		context.Background(), Config{Host: host, Port: portNumber, User: "admin", Password: "secret"}, "solar",
+	)
 }
 
 func summerDay(t *testing.T, samples int) domain.SolarDay {
@@ -156,6 +162,9 @@ func TestSolarHistoryStore_StoreSolarDay(t *testing.T) {
 			err = store.StoreSolarDay(context.Background(), summerDay(t, tt.samples))
 			if (err != nil) != tt.wantErr {
 				t.Errorf("error = %v, want error %t", err, tt.wantErr)
+			}
+			if api.denied {
+				t.Error("a request lacks the configured credentials")
 			}
 			if len(api.written) != tt.wantRows {
 				t.Errorf("wrote %d rows, want %d: %v", len(api.written), tt.wantRows, api.written)
