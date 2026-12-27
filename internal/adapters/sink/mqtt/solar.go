@@ -2,7 +2,6 @@ package mqtt
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -19,7 +18,7 @@ const (
 	missedInverterReports  = 3
 )
 
-// SolarWriter implements domain.SolarRepository over MQTT.
+// SolarWriter implements domain.SolarSink over MQTT.
 type SolarWriter struct {
 	client         *Client
 	measurement    string
@@ -83,40 +82,35 @@ type inverterPayload struct {
 	ISSI           int     `json:"issi"`
 }
 
-// StoreSolarData publishes the gateway snapshot and one message per
-// microinverter. Sensors are announced to Home Assistant on first sight of
-// each serial.
-func (w *SolarWriter) StoreSolarData(ctx context.Context, d domain.SolarData) error {
+// StoreSolarGateway publishes the gateway snapshot. Sensors are announced to Home
+// Assistant on first sight of the serial.
+func (w *SolarWriter) StoreSolarGateway(ctx context.Context, d domain.SolarData) error {
 	topic := w.client.stateTopic(w.measurement)
 	if err := w.announceGateway(ctx, topic, d); err != nil {
 		return err
 	}
 	w.logger.DebugContext(ctx, "mqtt: publishing solar snapshot", slog.String("topic", topic))
-	err := w.client.publishState(ctx, topic, solarPayload{
+	return w.client.publishState(ctx, topic, solarPayload{
 		TS:           d.ReadingTime.Format(time.RFC3339),
 		EnvoySerial:  d.Gateway.Serial,
 		ProductionWh: d.ProductionWh,
 		Watt:         d.Watt,
 		PanelCount:   d.PanelCount,
 	})
-
-	errs := []error{err}
-	for _, inv := range d.Inverters {
-		errs = append(errs, w.storeInverter(ctx, d, inv))
-	}
-	return errors.Join(errs...)
 }
 
-func (w *SolarWriter) storeInverter(
-	ctx context.Context, d domain.SolarData, inv domain.InverterDetails,
+// StoreInverter publishes one microinverter. Its sensors are announced to Home
+// Assistant on first sight of the serial.
+func (w *SolarWriter) StoreInverter(
+	ctx context.Context, gateway domain.SolarGateway, inv domain.InverterDetails,
 ) error {
 	topic := w.client.stateTopic(w.measurement+"_inverters", sanitizeID(inv.SerialNumber))
-	if err := w.announceInverter(ctx, topic, d, inv); err != nil {
+	if err := w.announceInverter(ctx, topic, gateway, inv); err != nil {
 		return err
 	}
 	return w.client.publishState(ctx, topic, inverterPayload{
 		TS:             inv.ReportTime.Format(time.RFC3339),
-		EnvoySerial:    d.Gateway.Serial,
+		EnvoySerial:    gateway.Serial,
 		InverterSerial: inv.SerialNumber,
 		ChannelID:      inv.Chaneid,
 		Operating:      inv.Operating,
@@ -166,15 +160,15 @@ func (w *SolarWriter) announceGateway(ctx context.Context, topic string, d domai
 // announceInverter adds the sensors of one microinverter to the gateway device,
 // keyed by the inverter serial.
 func (w *SolarWriter) announceInverter(
-	ctx context.Context, topic string, d domain.SolarData, inv domain.InverterDetails,
+	ctx context.Context, topic string, gateway domain.SolarGateway, inv domain.InverterDetails,
 ) error {
 	key := "inverter_" + inv.SerialNumber
 	if inv.SerialNumber == "" || !w.announced.claim(key) {
 		return nil
 	}
-	sensors := inverterSensors(inv.SerialNumber, d.Gateway.InverterMetrics, w.inverterExpiry)
+	sensors := inverterSensors(inv.SerialNumber, gateway.InverterMetrics, w.inverterExpiry)
 	if err := w.client.publishDiscovery(
-		ctx, solarNodeID(d.Gateway.Serial), solarDevice(d.Gateway), topic, sensors,
+		ctx, solarNodeID(gateway.Serial), solarDevice(gateway), topic, sensors,
 	); err != nil {
 		w.announced.release(key)
 		return err

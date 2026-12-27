@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/multisink"
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/sqlsink"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
@@ -119,7 +120,7 @@ func newSQLStores(ctx context.Context, t *testing.T, db *sqlsink.DB, c sqlSinkCt
 type sinkStores struct {
 	heat  domain.HeatMeterRepository
 	grid  domain.GridTelegramRepository
-	solar domain.SolarRepository
+	solar domain.SolarSink
 	duco  domain.DucoRepository
 }
 
@@ -133,7 +134,7 @@ func storeFlushClose(ctx context.Context, t *testing.T, s sinkStores) {
 	if err := s.grid.StoreGridTelegram(ctx, gridTelegram()); err != nil {
 		t.Fatalf("StoreGridTelegram: %v", err)
 	}
-	if err := s.solar.StoreSolarData(ctx, solarData()); err != nil {
+	if err := solarRepository(s.solar).StoreSolarData(ctx, solarData()); err != nil {
 		t.Fatalf("StoreSolarData: %v", err)
 	}
 	if err := s.duco.StoreBoxStatus(ctx, ducoBoxStatus()); err != nil {
@@ -236,4 +237,8 @@ func ducoNodes() []domain.DucoNodeStatus {
 		},
 		domain.DucoNodeBoxValveStatus{BaseDucoNodeStatus: base, Trgt: 30, Actl: 28},
 	}
+}
+
+func solarRepository(sink domain.SolarSink) *multisink.SolarRepository {
+	return multisink.NewSolarRepository([]domain.SolarSink{sink}, slog.New(slog.DiscardHandler))
 }

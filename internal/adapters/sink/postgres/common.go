@@ -35,7 +35,7 @@ type HeatStore = sqlsink.HeatStore
 // GridStore implements domain.GridTelegramRepository for PostgreSQL.
 type GridStore = sqlsink.GridStore
 
-// SolarStore implements domain.SolarRepository for PostgreSQL.
+// SolarStore implements domain.SolarSink for PostgreSQL.
 type SolarStore = sqlsink.SolarStore
 
 // DucoStore implements domain.DucoRepository for PostgreSQL.

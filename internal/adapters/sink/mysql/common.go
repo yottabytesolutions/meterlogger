@@ -33,7 +33,7 @@ type HeatStore = sqlsink.HeatStore
 // GridStore implements domain.GridTelegramRepository for MySQL.
 type GridStore = sqlsink.GridStore
 
-// SolarStore implements domain.SolarRepository for MySQL.
+// SolarStore implements domain.SolarSink for MySQL.
 type SolarStore = sqlsink.SolarStore
 
 // DucoStore implements domain.DucoRepository for MySQL.

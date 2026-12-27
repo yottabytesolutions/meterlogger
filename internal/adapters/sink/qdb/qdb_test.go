@@ -10,6 +10,7 @@ import (
 
 	qdbclient "github.com/questdb/go-questdb-client/v3"
 
+	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/multisink"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
@@ -262,7 +263,7 @@ func TestSolarWriter_StoreSolarData_NoInverters(t *testing.T) {
 		ReadingTime:  ts,
 		Inverters:    []domain.InverterDetails{},
 	}
-	if err := writer.StoreSolarData(context.Background(), data); err != nil {
+	if err := solarRepository(writer).StoreSolarData(context.Background(), data); err != nil {
 		t.Fatalf("StoreSolarData() unexpected error: %v", err)
 	}
 
@@ -301,7 +302,7 @@ func TestSolarWriter_StoreSolarData_WithInverters(t *testing.T) {
 			},
 		},
 	}
-	if err := writer.StoreSolarData(context.Background(), data); err != nil {
+	if err := solarRepository(writer).StoreSolarData(context.Background(), data); err != nil {
 		t.Fatalf("StoreSolarData() with inverters unexpected error: %v", err)
 	}
 
@@ -798,8 +799,12 @@ func TestSolarWriter_StoreSolarData_WriteError(t *testing.T) {
 			{SerialNumber: "inv1", Chaneid: 1},
 		},
 	}
-	err := writer.StoreSolarData(context.Background(), data)
+	err := solarRepository(writer).StoreSolarData(context.Background(), data)
 	if err == nil {
 		t.Error("StoreSolarData should return error when sender fails")
 	}
+}
+
+func solarRepository(sink domain.SolarSink) *multisink.SolarRepository {
+	return multisink.NewSolarRepository([]domain.SolarSink{sink}, slog.New(slog.DiscardHandler))
 }

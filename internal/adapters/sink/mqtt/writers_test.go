@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/multisink"
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
@@ -310,7 +312,7 @@ func TestGasWriter_PublishesStateAndDiscovery(t *testing.T) {
 func TestSolarWriter_AnnouncesOnlyGatewayMetrics(t *testing.T) {
 	fp := newFakePaho()
 	w := NewSolarWriter(newTestClient(fp, testConfig()), "solar", time.Minute, testLogger())
-	err := w.StoreSolarData(context.Background(), domain.SolarData{
+	err := solarRepository(w).StoreSolarData(context.Background(), domain.SolarData{
 		Gateway: domain.SolarGateway{
 			Serial:          "ECU1",
 			InverterMetrics: []domain.InverterMetric{domain.MetricPower, domain.MetricDCVoltage},
@@ -351,7 +353,7 @@ func TestSolarWriter_LiveInverterSensorsExpire(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			fp := newFakePaho()
 			w := NewSolarWriter(newTestClient(fp, testConfig()), "solar", tt.scrapeInterval, testLogger())
-			err := w.StoreSolarData(context.Background(), domain.SolarData{
+			err := solarRepository(w).StoreSolarData(context.Background(), domain.SolarData{
 				Gateway: domain.SolarGateway{
 					Serial:          "ECU1",
 					InverterMetrics: []domain.InverterMetric{domain.MetricPower, domain.MetricEnergyToday},
@@ -402,7 +404,7 @@ func TestSolarWriter_PublishesSnapshotInvertersAndDiscovery(t *testing.T) {
 		}},
 	}
 
-	if err := w.StoreSolarData(context.Background(), data); err != nil {
+	if err := solarRepository(w).StoreSolarData(context.Background(), data); err != nil {
 		t.Fatalf("StoreSolarData: %v", err)
 	}
 
@@ -679,4 +681,8 @@ func TestThermalWriter_PublishesStateAndDiscovery(t *testing.T) {
 	if !reflect.DeepEqual(gotCfg, wantCfg) {
 		t.Errorf("discovery config = %v, want %v", gotCfg, wantCfg)
 	}
+}
+
+func solarRepository(sink domain.SolarSink) *multisink.SolarRepository {
+	return multisink.NewSolarRepository([]domain.SolarSink{sink}, slog.New(slog.DiscardHandler))
 }
