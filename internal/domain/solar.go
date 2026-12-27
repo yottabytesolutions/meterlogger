@@ -80,14 +80,12 @@ type InverterDetails struct {
 	ISSI int
 }
 
-// SolarRepository writes solar gateway snapshots to a storage backend.
 type SolarRepository interface {
 	StoreSolarData(ctx context.Context, data SolarData) error
 	Flush(ctx context.Context) error
 	Close() error
 }
 
-// SolarReader reads one snapshot from a solar gateway.
 type SolarReader interface {
 	ReadSolarData(ctx context.Context) (SolarData, error)
 }

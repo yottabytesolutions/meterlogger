@@ -98,7 +98,9 @@ type HTTPServerConfig struct {
 	LivenessFailureThreshold time.Duration
 }
 
-// EnphaseConfig configures the Enphase Envoy solar reader.
+// EnphaseConfig configures the Enphase Envoy solar reader. The Envoy has no
+// history to copy: Backfill exists so that validation can reject it instead of
+// ignoring the key.
 type EnphaseConfig struct {
 	Enabled        bool
 	Measurement    string
@@ -107,6 +109,7 @@ type EnphaseConfig struct {
 	Serial         string
 	EnvoyURL       string
 	ScrapeInterval time.Duration
+	Backfill       bool
 }
 
 // APsystemsConfig configures the APsystems ECU solar reader. It is an

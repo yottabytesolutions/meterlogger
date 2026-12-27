@@ -68,12 +68,10 @@ func (w *GridStore) Flush(ctx context.Context) error {
 }
 
 func NewQuestDBGridWriter(
-	ctx context.Context,
 	client *DBClient,
 	table string,
 	logger *slog.Logger,
 ) *GridStore {
-	client.replaceRowsByKey(ctx, table, "Serienummer")
 	return &GridStore{
 		client: client,
 		table:  table,

@@ -50,7 +50,7 @@ func TestReadSolarData_ClassifiesUnavailability(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(tt.handler)
 			defer server.Close()
-			_, err := NewECUReader(server.URL).ReadSolarData(t.Context())
+			_, err := NewECUReader(server.URL, discardLogger()).ReadSolarData(t.Context())
 			if err == nil || errors.Is(err, domain.ErrDeviceUnavailable) != tt.unavailable {
 				t.Errorf("error = %v, want unavailable = %v", err, tt.unavailable)
 			}
@@ -61,7 +61,13 @@ func TestReadSolarData_ClassifiesUnavailability(t *testing.T) {
 func TestReadSolarData_ConnectionRefused(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(servePages))
 	server.Close()
-	if _, err := NewECUReader(server.URL).ReadSolarData(t.Context()); !errors.Is(err, domain.ErrDeviceUnavailable) {
+	if _, err := NewECUReader(
+		server.URL,
+		discardLogger(),
+	).ReadSolarData(t.Context()); !errors.Is(
+		err,
+		domain.ErrDeviceUnavailable,
+	) {
 		t.Errorf("error = %v, want %v", err, domain.ErrDeviceUnavailable)
 	}
 }
@@ -79,7 +85,7 @@ func TestReadSolarData_StopsWaitingWhenCancelled(t *testing.T) {
 		<-received
 		cancel()
 	}()
-	if _, err := NewECUReader(server.URL).ReadSolarData(ctx); !errors.Is(err, context.Canceled) {
+	if _, err := NewECUReader(server.URL, discardLogger()).ReadSolarData(ctx); !errors.Is(err, context.Canceled) {
 		t.Errorf("error = %v, want %v", err, context.Canceled)
 	}
 }
@@ -95,7 +101,7 @@ func TestReadSolarData_ReleasesConnections(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			server := httptest.NewServer(handler)
 			defer server.Close()
-			reader := NewECUReader(server.URL)
+			reader := NewECUReader(server.URL, discardLogger())
 
 			// Client and server both keep goroutines per open connection.
 			before := runtime.NumGoroutine()

@@ -24,7 +24,7 @@ func buildVentilationSinks(
 ) []domain.DucoRepository {
 	return buildSourceSinks(ctx, l, healthSrv, dbs, cfg.Ventilation.MeasurementBaseName,
 		func(c *qdb.DBClient, m string, l *slog.Logger) domain.DucoRepository {
-			return qdb.NewDucoQuestDBRepository(ctx, c, m, l)
+			return qdb.NewDucoQuestDBRepository(c, m, l)
 		},
 		func(c *mqtt.Client, m string, l *slog.Logger) domain.DucoRepository {
 			return mqtt.NewDucoWriter(c, m, l)

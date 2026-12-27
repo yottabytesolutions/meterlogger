@@ -3,7 +3,9 @@ package qdb
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -13,25 +15,12 @@ import (
 	"time"
 )
 
-const sqlRequestTimeout = 10 * time.Second
+const (
+	sqlRequestTimeout   = 10 * time.Second
+	maxSQLResponseBytes = 16 << 20
+)
 
-// replaceRowsByKey makes a new row replace the one with the same timestamp and
-// symbol. It creates the table if needed; ILP adds the other columns. Writing
-// works without the HTTP API too, but then a repeated reading adds a row.
-func (c *DBClient) replaceRowsByKey(ctx context.Context, table, symbol string) {
-	api := newSQLAPI(c.cfg)
-	for _, statement := range []string{
-		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS "%s" (timestamp TIMESTAMP, %s SYMBOL)
-			TIMESTAMP(timestamp) PARTITION BY DAY WAL`, table, symbol),
-		fmt.Sprintf(`ALTER TABLE "%s" DEDUP ENABLE UPSERT KEYS(timestamp, %s)`, table, symbol),
-	} {
-		if _, err := api.query(ctx, statement); err != nil {
-			c.logger.WarnContext(ctx, "questdb: cannot prevent duplicate rows",
-				slog.String("table", table), slog.Any("error", err))
-			return
-		}
-	}
-}
+var errNoAnswer = errors.New("no answer from the HTTP API")
 
 // sqlAPI runs SQL over the HTTP API of QuestDB. ILP can only append rows.
 type sqlAPI struct {
@@ -39,18 +28,19 @@ type sqlAPI struct {
 	user     string
 	password string
 	client   *http.Client
+	logger   *slog.Logger
 }
 
-func newSQLAPI(cfg Config) *sqlAPI {
+func newSQLAPI(cfg Config, logger *slog.Logger) *sqlAPI {
 	return &sqlAPI{
 		address:  net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.HTTPPort)),
 		user:     cfg.User,
 		password: cfg.Password,
 		client:   &http.Client{Timeout: sqlRequestTimeout},
+		logger:   logger,
 	}
 }
 
-// query runs one SQL statement and returns its rows.
 func (a *sqlAPI) query(ctx context.Context, sql string) ([][]json.RawMessage, error) {
 	address := url.URL{
 		Scheme: "http", Host: a.address, Path: "/exec", RawQuery: url.Values{"query": {sql}}.Encode(),
@@ -62,15 +52,26 @@ func (a *sqlAPI) query(ctx context.Context, sql string) ([][]json.RawMessage, er
 	req.SetBasicAuth(a.user, a.password)
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("questdb: %w", err)
+		return nil, fmt.Errorf("questdb: %w: %w", errNoAnswer, err)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			a.logger.WarnContext(ctx, "questdb: failed to close response", slog.Any("error", closeErr))
+		}
+	}()
 
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSQLResponseBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("questdb: read response: %w", err)
+	}
+	if len(body) > maxSQLResponseBytes {
+		return nil, fmt.Errorf("questdb: response exceeds %d bytes", maxSQLResponseBytes)
+	}
 	var result struct {
 		Dataset [][]json.RawMessage `json:"dataset"`
 		Error   string              `json:"error"`
 	}
-	if err = json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err = json.Unmarshal(body, &result); err != nil {
 		return nil, fmt.Errorf("questdb: status %s: %w", resp.Status, err)
 	}
 	if resp.StatusCode != http.StatusOK || result.Error != "" {

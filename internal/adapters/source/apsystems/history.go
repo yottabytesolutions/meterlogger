@@ -3,7 +3,6 @@ package apsystems
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -23,6 +22,12 @@ const (
 	// The ECU can miss months of data, so one empty year does not mark the
 	// start of its history.
 	emptyYearsBeforeStart = 2
+
+	// maxHistoryYears bounds the search for the start of the history on an ECU
+	// that answers every year with production.
+	maxHistoryYears = 40
+
+	dayLabelLayout = "01/02"
 
 	// historyPause keeps the ECU, a small embedded computer, responsive while
 	// thousands of days are read.
@@ -69,46 +74,58 @@ func (r *ECUReader) ReadSolarHistory(ctx context.Context) (domain.SolarHistory, 
 }
 
 // firstMonth returns the first day of the oldest month with production, or
-// today without any production.
+// today without any production. A year that reveals no older month counts as
+// empty, which also ends the search on an ECU that ignores the requested date.
 func (r *ECUReader) firstMonth(ctx context.Context, today domain.Date) (domain.Date, error) {
 	first := today
 	until := today
-	for emptyYears := 0; emptyYears < emptyYearsBeforeStart; until.Year-- {
+	for emptyYears := 0; emptyYears < emptyYearsBeforeStart && today.Year-until.Year < maxHistoryYears; until.Year-- {
 		months, err := r.energy(ctx, periodYear, until)
 		if err != nil {
 			return domain.Date{}, err
 		}
+		oldest, err := oldestProduction(months, first)
+		if err != nil {
+			return domain.Date{}, err
+		}
 		emptyYears++
-		for _, entry := range months.Energy {
-			if entry.KWh <= 0 {
-				continue
-			}
-			month, parseErr := time.Parse("2006/01", entry.Date)
-			if parseErr != nil {
-				return domain.Date{}, fmt.Errorf("parse month: %w", parseErr)
-			}
+		if oldest.Before(first) {
+			first = oldest
 			emptyYears = 0
-			if date := domain.DateOf(month); date.Before(first) {
-				first = date
-			}
 		}
 	}
 	return first, nil
+}
+
+func oldestProduction(months energyResponse, oldest domain.Date) (domain.Date, error) {
+	for _, entry := range months.Energy {
+		if entry.KWh <= 0 {
+			continue
+		}
+		month, err := time.Parse("2006/01", entry.Date)
+		if err != nil {
+			return domain.Date{}, fmt.Errorf("parse month: %w", err)
+		}
+		if date := domain.DateOf(month); date.Before(oldest) {
+			oldest = date
+		}
+	}
+	return oldest, nil
 }
 
 // ReadSolarDay reads the five-minute power samples and the production of a day.
 // The ECU answers "no data" for days it did not record, so an empty day is
 // checked against the production per day that it lists separately.
 func (r *ECUReader) ReadSolarDay(
-	ctx context.Context, history domain.SolarHistory, date domain.Date,
+	ctx context.Context, date domain.Date, loc *time.Location,
 ) (domain.SolarDay, error) {
-	var response dayResponse
-	if err := r.postHistory(ctx, dayPath, url.Values{"date": {date.String()}}, &response); err != nil {
+	response, err := postHistory[dayResponse](ctx, r, dayPath, url.Values{"date": {date.String()}})
+	if err != nil {
 		return domain.SolarDay{}, err
 	}
 	kWh, err := response.EnergyKWh.Float64()
 	if err != nil {
-		return domain.SolarDay{}, fmt.Errorf("parse production: %w", err)
+		return domain.SolarDay{}, fmt.Errorf("%w: parse production: %w", domain.ErrSolarDayUnusable, err)
 	}
 
 	if len(response.Power) == 0 && kWh == 0 {
@@ -117,21 +134,13 @@ func (r *ECUReader) ReadSolarDay(
 		}
 	}
 
-	day := domain.SolarDay{
-		GatewaySerial: history.GatewaySerial,
-		Date:          date,
-		Start:         date.Start(history.Location),
-		ProductionWh:  kWh * wattHoursPerKWh,
-		Samples:       make([]domain.PowerSample, 0, len(response.Power)),
-	}
+	samples := make([]domain.PowerSample, 0, len(response.Power))
 	for _, sample := range response.Power {
-		at := time.UnixMilli(sample.TimeMillis).In(history.Location)
-		if domain.DateOf(at) != date {
-			return domain.SolarDay{}, fmt.Errorf("sample of %s does not belong to %s", at, date)
-		}
-		day.Samples = append(day.Samples, domain.PowerSample{Time: at, Watt: sample.Watt})
+		samples = append(samples, domain.PowerSample{
+			Time: time.UnixMilli(sample.TimeMillis).In(loc), Watt: sample.Watt,
+		})
 	}
-	return day, nil
+	return domain.NewSolarDay(date, loc, kWh*wattHoursPerKWh, samples)
 }
 
 func (r *ECUReader) confirmNoProduction(ctx context.Context, date domain.Date) error {
@@ -139,33 +148,47 @@ func (r *ECUReader) confirmNoProduction(ctx context.Context, date domain.Date) e
 	if err != nil {
 		return err
 	}
-	label := date.Start(time.UTC).Format("01/02")
+	label := date.Start(time.UTC).Format(dayLabelLayout)
+	understood := len(days.Energy) == 0
 	for _, entry := range days.Energy {
 		if entry.Date == label && entry.KWh > 0 {
-			return fmt.Errorf("no data for %s, but %.2f kWh listed", date, entry.KWh)
+			return fmt.Errorf("%w: no data for %s, but %.2f kWh listed", domain.ErrSolarDayUnusable, date, entry.KWh)
 		}
+		if _, parseErr := time.Parse(dayLabelLayout, entry.Date); parseErr == nil {
+			understood = true
+		}
+	}
+	if !understood {
+		return fmt.Errorf("%w: cannot confirm that %s has no data: no day label like %q listed",
+			domain.ErrSolarDayUnusable, date, label)
 	}
 	return nil
 }
 
 func (r *ECUReader) energy(ctx context.Context, period string, until domain.Date) (energyResponse, error) {
-	var response energyResponse
-	err := r.postHistory(ctx, energyPath, url.Values{"date": {until.String()}, "period": {period}}, &response)
-	return response, err
+	return postHistory[energyResponse](
+		ctx, r, energyPath, url.Values{"date": {until.String()}, "period": {period}},
+	)
 }
 
-func (r *ECUReader) postHistory(ctx context.Context, path string, form url.Values, response any) error {
+// postHistory marks an answer that is not the expected JSON as unusable for the
+// requested day. An ECU that did not answer says nothing about the day.
+//
+//nolint:ireturn // T is the concrete type of the answer
+func postHistory[T any](ctx context.Context, r *ECUReader, path string, form url.Values) (T, error) {
+	var response T
 	select {
 	case <-time.After(r.historyPause):
 	case <-ctx.Done():
-		return ctx.Err()
+		return response, ctx.Err()
 	}
 	body, err := r.fetch(ctx, http.MethodPost, path, strings.NewReader(form.Encode()))
 	if err != nil {
-		return err
+		return response, err
 	}
-	if err = json.Unmarshal(body, response); err != nil {
-		return errors.Join(fmt.Errorf("parse %s for %s", path, form.Get("date")), err)
+	if err = json.Unmarshal(body, &response); err != nil {
+		return response, fmt.Errorf("%w: parse %s for %s: %w",
+			domain.ErrSolarDayUnusable, path, form.Get("date"), err)
 	}
-	return nil
+	return response, nil
 }

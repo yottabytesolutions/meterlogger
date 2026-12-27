@@ -180,11 +180,11 @@ func probeSolar(ctx context.Context, l *slog.Logger) (json.RawMessage, error) {
 			"solar source not configured: %s: %s", source.Name, strings.Join(source.Problems, ", "),
 		)
 	}
-	reader, err := newSolarReader(source.Name, l)
+	readers, err := newSolarReaders(source.Name, l)
 	if err != nil {
 		return nil, err
 	}
-	data, err := reader.ReadSolarData(ctx)
+	data, err := readers.live.ReadSolarData(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read solar data: %w", err)
 	}

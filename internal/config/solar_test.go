@@ -40,8 +40,19 @@ func TestSolarSource_SelectsEnabledGateway(t *testing.T) {
 }
 
 func TestSolarFieldErrors(t *testing.T) {
-	enphase := EnphaseConfig{Enabled: true, EnvoyURL: "http://envoy", User: "u", Password: "p", Serial: "s"}
+	enphase := EnphaseConfig{
+		Enabled: true, EnvoyURL: "https://envoy.local", User: "u", Password: "p", Serial: "s",
+		Measurement: "pv", ScrapeInterval: time.Minute,
+	}
 	apsystems := APsystemsConfig{Enabled: true, ECUURL: testECUURL, Measurement: "solar", ScrapeInterval: time.Minute}
+	withECUURL := func(value string) Config {
+		cfg := apsystems
+		cfg.ECUURL = value
+		return Config{APsystems: cfg}
+	}
+	enphaseBackfill := enphase
+	enphaseBackfill.Backfill = true
+	const noURL = "solar (apsystems) source enabled but ECUURL is not an http or https URL with a host"
 	tests := []struct {
 		name string
 		cfg  Config
@@ -55,11 +66,22 @@ func TestSolarFieldErrors(t *testing.T) {
 			"solar (enphase) source enabled but User is empty",
 			"solar (enphase) source enabled but Password is empty",
 			"solar (enphase) source enabled but Serial is empty",
+			"solar (enphase) source enabled but Measurement is empty",
+			"solar (enphase) source enabled but ScrapeInterval is not positive",
 		}},
 		{"apsystems empty", Config{APsystems: APsystemsConfig{Enabled: true}}, []string{
 			"solar (apsystems) source enabled but ECUURL is empty",
 			"solar (apsystems) source enabled but Measurement is empty",
 			"solar (apsystems) source enabled but ScrapeInterval is not positive",
+		}},
+		{"address without scheme", withECUURL("192.168.1.50"), []string{noURL}},
+		{"address with port but without scheme", withECUURL("192.168.1.50:80"), []string{noURL}},
+		{"other scheme", withECUURL("ftp://ecu"), []string{noURL}},
+		{"scheme without host", withECUURL("http://"), []string{noURL}},
+		{"not a URL", withECUURL("http://ecu:port"), []string{noURL}},
+		{"address with port and path", withECUURL("http://192.168.1.50:8080/"), nil},
+		{"backfill from a gateway without history", Config{Enphase: enphaseBackfill}, []string{
+			"solar (enphase) source enabled but Backfill is set; the Envoy has no history to copy",
 		}},
 		{"two gateways", Config{Enphase: enphase, APsystems: apsystems}, []string{
 			"multiple solar gateways enabled (Enphase, APsystems); enable only one",

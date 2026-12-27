@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -29,16 +30,16 @@ const (
 type ECUReader struct {
 	baseURL      string
 	client       *http.Client
+	logger       *slog.Logger
 	historyPause time.Duration
 	inUse        sync.Mutex
 }
 
-// NewECUReader creates a reader for the ECU web interface at baseURL, for
-// example http://192.168.1.50.
-func NewECUReader(baseURL string) *ECUReader {
+func NewECUReader(baseURL string, logger *slog.Logger) *ECUReader {
 	return &ECUReader{
 		baseURL:      strings.TrimRight(baseURL, "/"),
 		client:       &http.Client{Timeout: requestTimeout},
+		logger:       logger,
 		historyPause: historyPause,
 	}
 }
@@ -107,7 +108,11 @@ func (r *ECUReader) fetch(ctx context.Context, method, path string, form io.Read
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", domain.ErrDeviceUnavailable, err)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			r.logger.WarnContext(ctx, "failed to close ECU response", slog.Any("error", closeErr))
+		}
+	}()
 
 	if resp.StatusCode >= http.StatusInternalServerError {
 		return nil, fmt.Errorf("%w: %s %s: status %s", domain.ErrDeviceUnavailable, method, path, resp.Status)
@@ -115,9 +120,12 @@ func (r *ECUReader) fetch(ctx context.Context, method, path string, form io.Read
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s %s: unexpected status %s", method, path, resp.Status)
 	}
-	page, err := io.ReadAll(io.LimitReader(resp.Body, maxPageBytes))
+	page, err := io.ReadAll(io.LimitReader(resp.Body, maxPageBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("%w: read %s: %w", domain.ErrDeviceUnavailable, path, err)
+	}
+	if len(page) > maxPageBytes {
+		return nil, fmt.Errorf("%s %s: answer exceeds %d bytes", method, path, maxPageBytes)
 	}
 	return page, nil
 }

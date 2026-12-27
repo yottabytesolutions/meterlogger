@@ -3,13 +3,14 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
 	testQuestDBHost = "questdb"
 	testAdminUser   = "admin"
 	testSerialUSB0  = "/dev/ttyUSB0"
-	testEnvoyURL    = "url"
+	testEnvoyURL    = "http://envoy"
 	testBrokerURL   = "tcp://broker:1883"
 )
 
@@ -241,6 +242,7 @@ func TestSourceFieldErrors(t *testing.T) {
 				Ventilation: VentilationConfig{Enabled: true, HostURL: "http://duco.local"},
 				Enphase: EnphaseConfig{
 					Enabled: true, EnvoyURL: testEnvoyURL, User: "u", Password: "p", Serial: "s",
+					Measurement: "pv", ScrapeInterval: time.Minute,
 				},
 			},
 			wantErr: "",

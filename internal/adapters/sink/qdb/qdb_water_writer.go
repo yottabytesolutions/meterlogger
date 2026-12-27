@@ -19,12 +19,10 @@ type QuestDBWaterWriter struct {
 
 // NewQuestDBWaterWriter creates a water reading writer for the given measurement.
 func NewQuestDBWaterWriter(
-	ctx context.Context,
 	client *DBClient,
 	measurement string,
 	logger *slog.Logger,
 ) *QuestDBWaterWriter {
-	client.replaceRowsByKey(ctx, measurement, "serial_no")
 	return &QuestDBWaterWriter{
 		client:      client,
 		measurement: measurement,

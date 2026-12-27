@@ -688,3 +688,15 @@ func TestEnsureToken_WithValidStandardClaims(t *testing.T) {
 		t.Errorf("ensureToken() with valid StandardClaims should not error: %v", err)
 	}
 }
+
+func TestQueryEnvoy_RejectsOversizedResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(make([]byte, maxEnvoyResponseBytes+1))
+	}))
+	defer server.Close()
+
+	_, err := queryEnvoy(t.Context(), server.URL, "token", testLogger())
+	if err == nil || errors.Is(err, domain.ErrDeviceUnavailable) {
+		t.Errorf("error = %v, want one that is not about availability", err)
+	}
+}

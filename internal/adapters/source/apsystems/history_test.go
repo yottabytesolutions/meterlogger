@@ -33,7 +33,7 @@ func serveHistory(t *testing.T, respond func(path, date, period string) string) 
 		_, _ = io.WriteString(w, respond(r.URL.Path, r.PostFormValue("date"), r.PostFormValue("period")))
 	}))
 	t.Cleanup(server.Close)
-	reader := NewECUReader(server.URL)
+	reader := NewECUReader(server.URL, discardLogger())
 	reader.historyPause = 0
 	return reader
 }
@@ -86,9 +86,13 @@ func TestReadSolarDay(t *testing.T) {
 		wantWh   float64
 		wantErr  string
 	}{
-		"data":        {sample(date.Start(loc)), 1, 24800, ""},
-		"no data":     {noDataDay, 0, 0, ""},
-		"other day":   {sample(date.AddDays(1).Start(loc)), 0, 0, "does not belong to 2026-06-21"},
+		"data":      {sample(date.Start(loc)), 1, 24800, ""},
+		"no data":   {noDataDay, 0, 0, ""},
+		"other day": {sample(date.AddDays(1).Start(loc)), 0, 0, "does not belong to 2026-06-21"},
+		"same time twice": {
+			fmt.Sprintf(`{"power":[{"time":%[1]d,"each_system_power":9},{"time":%[1]d,"each_system_power":8}],
+				"today_energy":"1"}`, date.Start(loc).UnixMilli()), 0, 0, "two samples",
+		},
 		"not JSON":    {"<html>", 0, 0, "parse " + dayPath},
 		"no total":    {`{"power":[]}`, 0, 0, "parse production"},
 		"empty reply": {"", 0, 0, "parse " + dayPath},
@@ -96,17 +100,17 @@ func TestReadSolarDay(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			reader := serveHistory(t, func(string, string, string) string { return tt.response })
-			day, err := reader.ReadSolarDay(context.Background(), domain.SolarHistory{Location: loc}, date)
+			day, err := reader.ReadSolarDay(context.Background(), date, loc)
 			if tt.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-					t.Fatalf("error = %v, want %q", err, tt.wantErr)
+				if !errors.Is(err, domain.ErrSolarDayUnusable) || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want an unusable day with %q", err, tt.wantErr)
 				}
 				return
 			}
 			if err != nil {
 				t.Fatalf("ReadSolarDay: %v", err)
 			}
-			if len(day.Samples) != tt.samples || day.ProductionWh != tt.wantWh || !day.Start.Equal(date.Start(loc)) {
+			if len(day.Samples) != tt.samples || day.ProductionWh != tt.wantWh || day.Date != date {
 				t.Errorf("unexpected day: %+v", day)
 			}
 		})
@@ -116,9 +120,9 @@ func TestReadSolarDay(t *testing.T) {
 func TestReadSolarDay_StopsWhileWaiting(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	reader := NewECUReader("http://127.0.0.1:1")
+	reader := NewECUReader("http://127.0.0.1:1", discardLogger())
 	reader.historyPause = time.Hour
-	if _, err := reader.ReadSolarDay(ctx, domain.SolarHistory{}, domain.Date{}); !errors.Is(err, context.Canceled) {
+	if _, err := reader.ReadSolarDay(ctx, domain.Date{}, time.UTC); !errors.Is(err, context.Canceled) {
 		t.Errorf("error = %v, want context.Canceled", err)
 	}
 }
@@ -131,7 +135,11 @@ func TestReadSolarDay_ConfirmsEmptyDay(t *testing.T) {
 		"nothing listed":          {noDataEnergy, false},
 		"production of other day": {`{"energy":[{"date":"06\/20","energy":9},{"date":"06\/21","energy":0}]}`, false},
 		"production listed":       {`{"energy":[{"date":"06\/21","energy":24.8}]}`, true},
-		"list unavailable":        {"", true},
+		"other day labels": {
+			`{"energy":[{"date":"2026-06-20","energy":9},{"date":"2026-06-21","energy":9}]}`,
+			true,
+		},
+		"list unavailable": {"", true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -141,10 +149,59 @@ func TestReadSolarDay_ConfirmsEmptyDay(t *testing.T) {
 				}
 				return tt.listed
 			})
-			history := domain.SolarHistory{Location: amsterdam(t)}
 			date := domain.Date{Year: 2026, Month: time.June, Day: 21}
-			if _, err := reader.ReadSolarDay(context.Background(), history, date); (err != nil) != tt.wantErr {
-				t.Errorf("error = %v, want error %t", err, tt.wantErr)
+			_, err := reader.ReadSolarDay(context.Background(), date, amsterdam(t))
+			if errors.Is(err, domain.ErrSolarDayUnusable) != tt.wantErr {
+				t.Errorf("error = %v, want an unusable day: %t", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestReadSolarDay_UnansweredRequestSaysNothingAboutTheDay(t *testing.T) {
+	for name, handler := range map[string]http.HandlerFunc{
+		"overloaded":  status(http.StatusServiceUnavailable),
+		"no endpoint": status(http.StatusNotFound),
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(handler)
+			defer server.Close()
+			reader := NewECUReader(server.URL, discardLogger())
+			reader.historyPause = 0
+			_, err := reader.ReadSolarDay(t.Context(), domain.Date{Year: 2026, Month: time.June, Day: 21}, time.UTC)
+			if err == nil || errors.Is(err, domain.ErrSolarDayUnusable) {
+				t.Errorf("error = %v, want one that is not about the day", err)
+			}
+		})
+	}
+}
+
+func TestReadSolarHistory_EndsOnECUThatAlwaysHasData(t *testing.T) {
+	today := domain.DateOf(time.Now().In(amsterdam(t)))
+	answers := map[string]func(until time.Time) string{
+		"ignores the date": func(time.Time) string {
+			return fmt.Sprintf(`{"energy":[{"date":"%d\/01","energy":7.5}]}`, today.Year)
+		},
+		"every year": func(until time.Time) string {
+			return fmt.Sprintf(`{"energy":[{"date":"%d\/01","energy":7.5}]}`, until.Year())
+		},
+	}
+	wantFirst := map[string]int{"ignores the date": today.Year, "every year": today.Year - maxHistoryYears + 1}
+	for name, answer := range answers {
+		t.Run(name, func(t *testing.T) {
+			requests := 0
+			reader := serveHistory(t, func(_, date, _ string) string {
+				requests++
+				until, _ := time.Parse(time.DateOnly, date)
+				return answer(until)
+			})
+			history, err := reader.ReadSolarHistory(t.Context())
+			if err != nil {
+				t.Fatalf("ReadSolarHistory: %v", err)
+			}
+			if history.First.Year != wantFirst[name] || requests > maxHistoryYears {
+				t.Errorf("history starts in %d after %d requests, want %d within %d requests",
+					history.First.Year, requests, wantFirst[name], maxHistoryYears)
 			}
 		})
 	}

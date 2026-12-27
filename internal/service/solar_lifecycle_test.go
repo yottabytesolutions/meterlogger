@@ -89,3 +89,60 @@ func TestSolarLoggingService_RestartWritesEachReportOnce(t *testing.T) {
 		})
 	}
 }
+
+func TestSolarLoggingService_OutageFailsReadinessUntilTheGatewayAnswers(t *testing.T) {
+	replaceProcessKiller(t, func() { t.Error("outage terminated the process") })
+	tests := map[string]struct {
+		inOutage  bool
+		readErr   error
+		polls     int
+		wantReady bool
+	}{
+		"short outage":          {false, domain.ErrDeviceUnavailable, notReadyAfterUnavailablePolls - 1, true},
+		"long outage":           {false, domain.ErrDeviceUnavailable, notReadyAfterUnavailablePolls, false},
+		"gateway answers":       {false, nil, notReadyAfterUnavailablePolls, true},
+		"gateway answers badly": {false, errors.New("unusable page"), maxConsecutiveErrors - 1, true},
+		"outage ends":           {true, nil, 1, true},
+		"outage ends badly":     {true, errors.New("unusable page"), 1, true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				availability := NewDeviceAvailability("solar gateway")
+				if tt.inOutage {
+					reportOutage(availability)
+				}
+				pollSolarGateway(t, availability, tt.readErr, tt.polls)
+
+				err := availability.Check(t.Context())
+				if (err == nil) != tt.wantReady {
+					t.Errorf("Check = %v, want ready: %t", err, tt.wantReady)
+				}
+				if !tt.wantReady && !errors.Is(err, domain.ErrDeviceUnavailable) {
+					t.Errorf("Check = %v, want it to name the cause", err)
+				}
+				if !availability.Degraded() {
+					t.Error("an outage must not count towards a restart")
+				}
+			})
+		})
+	}
+}
+
+func reportOutage(availability *DeviceAvailability) {
+	for range notReadyAfterUnavailablePolls {
+		availability.unavailable(domain.ErrDeviceUnavailable)
+	}
+}
+
+func pollSolarGateway(t *testing.T, availability *DeviceAvailability, readErr error, polls int) {
+	t.Helper()
+	reader := &mockSolarReader{readErr: readErr}
+	svc := NewSolarLoggingService(reader, &mockSolarRepo{}, time.Minute, time.Hour, testLogger()).
+		WithAvailability(availability)
+	ctx, cancel := context.WithCancel(t.Context())
+	go svc.Start(ctx)
+	time.Sleep(time.Duration(polls)*time.Minute + time.Second)
+	cancel()
+	synctest.Wait()
+}

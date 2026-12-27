@@ -70,13 +70,10 @@ func (w *SolarWriter) Flush(ctx context.Context) error {
 }
 
 func NewQuestDBSolarWriter(
-	ctx context.Context,
 	client *DBClient,
 	table string,
 	logger *slog.Logger,
 ) *SolarWriter {
-	client.replaceRowsByKey(ctx, table, "EnvoySerialNumber")
-	client.replaceRowsByKey(ctx, table+"_inverters", "InverterSerialNumber")
 	return &SolarWriter{
 		client: client,
 		table:  table,

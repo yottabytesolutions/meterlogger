@@ -14,25 +14,44 @@ import (
 // channels of one inverter.
 const maxRowspan = 16
 
-// tableRows returns the cell texts of every table row on the page. A cell with
-// a rowspan is repeated in each row it covers, so all rows of a table have the
-// same columns.
-func tableRows(page []byte) ([][]string, error) {
+// pageTables returns the cell texts of every table on the page, row by row. A
+// cell with a rowspan is repeated in each row it covers, so all rows of a table
+// have the same columns. A nested table is a table of its own; its text is also
+// part of the cell that holds it.
+func pageTables(page []byte) ([][][]string, error) {
 	doc, err := html.Parse(bytes.NewReader(page))
 	if err != nil {
 		return nil, fmt.Errorf("parse HTML: %w", err)
 	}
-	var rows [][]string
-	spans := make(rowspans)
+	rows := make(map[*html.Node][][]string)
+	spans := make(map[*html.Node]rowspans)
+	var tables []*html.Node
 	for node := range doc.Descendants() {
 		if node.DataAtom == atom.Table {
-			clear(spans)
+			tables = append(tables, node)
+			spans[node] = make(rowspans)
 		}
-		if node.DataAtom == atom.Tr {
-			rows = append(rows, rowCells(node, spans))
+		if node.DataAtom != atom.Tr {
+			continue
+		}
+		if table := enclosingTable(node); table != nil {
+			rows[table] = append(rows[table], rowCells(node, spans[table]))
 		}
 	}
-	return rows, nil
+	found := make([][][]string, 0, len(tables))
+	for _, table := range tables {
+		found = append(found, rows[table])
+	}
+	return found, nil
+}
+
+func enclosingTable(node *html.Node) *html.Node {
+	for parent := node.Parent; parent != nil; parent = parent.Parent {
+		if parent.DataAtom == atom.Table {
+			return parent
+		}
+	}
+	return nil
 }
 
 func rowCells(row *html.Node, spans rowspans) []string {

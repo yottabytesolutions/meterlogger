@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -50,11 +51,15 @@ func (c EnphaseConfig) solarSource() SolarSource {
 		Enabled:        c.Enabled,
 		Measurement:    c.Measurement,
 		ScrapeInterval: c.ScrapeInterval,
+		Backfill:       c.Backfill,
 		Problems: problems(
-			check{c.EnvoyURL == "", "EnvoyURL is empty"},
+			gatewayURL("EnvoyURL", c.EnvoyURL),
 			check{c.User == "", "User is empty"},
 			check{c.Password == "", "Password is empty"},
 			check{c.Serial == "", "Serial is empty"},
+			check{c.Measurement == "", "Measurement is empty"},
+			check{c.ScrapeInterval <= 0, "ScrapeInterval is not positive"},
+			check{c.Backfill, "Backfill is set; the Envoy has no history to copy"},
 		),
 	}
 }
@@ -67,7 +72,7 @@ func (c APsystemsConfig) solarSource() SolarSource {
 		ScrapeInterval: c.ScrapeInterval,
 		Backfill:       c.Backfill,
 		Problems: problems(
-			check{c.ECUURL == "", "ECUURL is empty"},
+			gatewayURL("ECUURL", c.ECUURL),
 			check{c.Measurement == "", "Measurement is empty"},
 			check{c.ScrapeInterval <= 0, "ScrapeInterval is not positive"},
 		),
@@ -87,6 +92,16 @@ func problems(checks ...check) []string {
 		}
 	}
 	return found
+}
+
+// gatewayURL leaves the value out of the problem: it can hold credentials.
+func gatewayURL(key, value string) check {
+	if value == "" {
+		return check{true, key + " is empty"}
+	}
+	parsed, err := url.Parse(value)
+	usable := err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != ""
+	return check{!usable, key + " is not an http or https URL with a host"}
 }
 
 // solarFieldErrors checks every enabled solar gateway. Only one can run, since

@@ -75,6 +75,8 @@ func (rt *app) serve(ctx context.Context) {
 // startSources runs every enabled source concurrently and blocks until all
 // of them have returned.
 func (rt *app) startSources(ctx context.Context) {
+	replaceQuestDBRowsByKey(ctx, logger)
+
 	var wg sync.WaitGroup
 
 	if sourceEnabled(config.SourceHeat) {

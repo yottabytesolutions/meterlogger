@@ -3,6 +3,7 @@ package apsystems
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -40,6 +41,8 @@ const (
  </td></tr><tr ><td>404000000002-B </td><td> 0 W </td><td> 220 V </td></tr></div>`
 )
 
+func discardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
+
 func serveECU(t *testing.T, pages map[string]string) *ECUReader {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +54,7 @@ func serveECU(t *testing.T, pages map[string]string) *ECUReader {
 		_, _ = io.WriteString(w, page)
 	}))
 	t.Cleanup(server.Close)
-	return NewECUReader(server.URL + "/")
+	return NewECUReader(server.URL+"/", discardLogger())
 }
 
 func TestReadSolarData(t *testing.T) {
@@ -130,7 +133,8 @@ func TestReadSolarData_Errors(t *testing.T) {
 		{"bad online count", replaceHome("<td>2</td>", "<td>two</td>"), realtime, "Inverters Online"},
 		{"bad time zone", replaceHome("Europe/Amsterdam", "Mars/Base"), realtime, "Current Time Zone"},
 		{"no table", homeFixture, "<html></html>", "inverter table not found"},
-		{"bad ID", homeFixture, replaceRows("404000000002-A", "404000000002"), "no channel letter"},
+		{"bad ID", homeFixture, replaceRows("404000000002-A", "404000000002-?"), "no channel letter"},
+		{"oversized page", homeFixture, realtime + strings.Repeat(" ", maxPageBytes), "exceeds"},
 		{"missing shared cell", homeFixture, replaceRows("<td rowspan=2> 50.1 Hz", "<td> 50.1 Hz"), "unexpected row"},
 		{"bad row", homeFixture, realtimeHead + "<tr><td>x</td></tr>" + realtimeTail, "unexpected row"},
 		{"bad channel power", homeFixture, replaceRows("65 W", "x W"), "power"},
@@ -151,6 +155,56 @@ func TestReadSolarData_Errors(t *testing.T) {
 			_, err := serveECU(t, pages).ReadSolarData(context.Background())
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error = %v, want containing %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestReadSolarData_IgnoresOtherTables(t *testing.T) {
+	const (
+		legend  = `<table><tr><td>Legend</td></tr><tr><td>grey</td><td>offline</td><td>since</td></tr></table>`
+		tooltip = `<table><tr><td rowspan=5>signal</td><td>good</td></tr></table>`
+	)
+	nested := strings.Replace(onlineRows, " 219 V ", " 219 V "+tooltip, 1)
+	pages := map[string]string{
+		"table before":  strings.Replace(realtimeHead, "<table", legend+"<table", 1) + onlineRows + realtimeTail,
+		"table after":   realtimeHead + onlineRows + strings.Replace(realtimeTail, "</table>", "</table>"+legend, 1),
+		"table in cell": realtimeHead + nested + onlineRows + realtimeTail,
+	}
+	for name, page := range pages {
+		t.Run(name, func(t *testing.T) {
+			channels, err := parseRealtime([]byte(page), time.UTC)
+			if err != nil {
+				t.Fatalf("parseRealtime: %v", err)
+			}
+			if want := strings.Count(page, "<tr >"); len(channels) != want {
+				t.Errorf("got %d channels, want %d", len(channels), want)
+			}
+		})
+	}
+}
+
+func TestChannelNumber(t *testing.T) {
+	tests := []struct {
+		id      string
+		want    int
+		wantErr bool
+	}{
+		{"404000000001-A", 1, false},
+		{"404000000001-D", 4, false},
+		{"404000000001", 1, false},
+		{"404000000001-1", 1, false},
+		{"404000000001-12", 12, false},
+		{"404000000001-0", 0, true},
+		{"404000000001-", 0, true},
+		{"404000000001-a", 0, true},
+		{"404000000001-AB", 0, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.id, func(t *testing.T) {
+			got, err := channelNumber(tt.id)
+			if got != tt.want || (err != nil) != tt.wantErr {
+				t.Errorf("channelNumber = %d, %v; want %d, error %t", got, err, tt.want, tt.wantErr)
 			}
 		})
 	}

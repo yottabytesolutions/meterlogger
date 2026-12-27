@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os"
 	"sync"
 
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/clickhouse"
@@ -29,7 +28,7 @@ func buildSolarSinks(
 	source := cfg.SolarSource()
 	return buildSourceSinks(ctx, l, healthSrv, dbs, source.Measurement,
 		func(c *qdb.DBClient, m string, l *slog.Logger) domain.SolarRepository {
-			return qdb.NewQuestDBSolarWriter(ctx, c, m, l)
+			return qdb.NewQuestDBSolarWriter(c, m, l)
 		},
 		func(c *mqtt.Client, m string, l *slog.Logger) domain.SolarRepository {
 			return mqtt.NewSolarWriter(c, m, source.ScrapeInterval, l)
@@ -43,37 +42,41 @@ func buildSolarSinks(
 	)
 }
 
-// newSolarReader builds the reader for the named solar gateway. Shared by
+// solarReaders holds the ports of one gateway. history is nil for a gateway
+// that remembers nothing.
+type solarReaders struct {
+	live    domain.SolarReader
+	history domain.SolarHistoryReader
+}
+
+// newSolarReaders builds the readers for the named solar gateway. Shared by
 // runSolarMeter and the solar probe so both exercise the same wiring.
-//
-//nolint:ireturn // factory selects between reader implementations behind the domain port
-func newSolarReader(gateway string, l *slog.Logger) (domain.SolarReader, error) {
+func newSolarReaders(gateway string, l *slog.Logger) (solarReaders, error) {
 	switch gateway {
 	case config.SolarEnphase:
-		return enphase.NewEnvoyReader(enphase.Config{
+		return solarReaders{live: enphase.NewEnvoyReader(enphase.Config{
 			EnvoyURL: cfg.Enphase.EnvoyURL,
 			User:     cfg.Enphase.User,
 			Password: cfg.Enphase.Password,
 			Serial:   cfg.Enphase.Serial,
-		}, l), nil
+		}, l)}, nil
 	case config.SolarAPsystems:
-		return apsystems.NewECUReader(cfg.APsystems.ECUURL), nil
+		ecu := apsystems.NewECUReader(cfg.APsystems.ECUURL, l)
+		return solarReaders{live: ecu, history: ecu}, nil
 	}
-	return nil, fmt.Errorf("no reader for solar gateway %q", gateway)
+	return solarReaders{}, fmt.Errorf("no reader for solar gateway %q", gateway)
 }
 
-func newSolarHistoryStore(ctx context.Context, l *slog.Logger, measurement string) *qdb.SolarHistoryStore {
-	store, err := qdb.NewSolarHistoryStore(ctx, qdb.Config{
-		Host:     cfg.QuestDB.Host,
-		HTTPPort: cfg.QuestDB.HTTPPort,
-		User:     cfg.QuestDB.User,
-		Password: cfg.QuestDB.Password,
-	}, measurement)
-	if err != nil {
-		l.ErrorContext(ctx, "questdb history store init failed", slog.Any("error", err))
-		osExit(1)
-	}
-	return store
+// runSolarBackfill returns when the context is cancelled. QuestDB is first
+// contacted by a backfill run, so an outage delays the backfill and nothing else.
+func runSolarBackfill(ctx context.Context, l *slog.Logger, history domain.SolarHistoryReader, measurement string) {
+	store := qdb.NewSolarHistoryStore(questDBConfig(), measurement, l)
+	defer func() {
+		if err := store.Close(); err != nil {
+			l.ErrorContext(ctx, "solar history store close error", slog.Any("error", err))
+		}
+	}()
+	startService(ctx, l, "Solar Backfill", service.NewSolarBackfillService(history, store, l))
 }
 
 func runSolarMeter(
@@ -95,28 +98,33 @@ func runSolarMeter(
 	}()
 
 	source := cfg.SolarSource()
-	reader, err := newSolarReader(source.Name, l)
+	readers, err := newSolarReaders(source.Name, l)
+	if err == nil && source.Backfill && readers.history == nil {
+		err = fmt.Errorf("solar gateway %s has no history to backfill", source.Name)
+	}
 	if err != nil {
 		l.ErrorContext(ctx, "failed to create solar reader", slog.Any("error", err))
-		os.Exit(1)
+		osExit(1)
+		return
 	}
 
 	var backfill sync.WaitGroup
 	defer backfill.Wait()
-	if history, ok := reader.(domain.SolarHistoryReader); ok && source.Backfill {
-		store := newSolarHistoryStore(ctx, l, source.Measurement)
-		backfill.Go(func() {
-			startService(ctx, l, "Solar Backfill", service.NewSolarBackfillService(history, store, l))
-		})
+	if source.Backfill {
+		backfill.Go(func() { runSolarBackfill(ctx, l, readers.history, source.Measurement) })
 	}
 
+	availability := service.NewDeviceAvailability("solar gateway")
+	if healthSrv != nil {
+		healthSrv.Register(availability)
+	}
 	startService(
 		ctx, l, "Solar Meter", service.NewSolarLoggingService(
-			reader,
+			readers.live,
 			repo,
 			source.ScrapeInterval,
 			cfg.FlushInterval,
 			l,
-		).WithMetrics(appMetrics),
+		).WithMetrics(appMetrics).WithAvailability(availability),
 	)
 }

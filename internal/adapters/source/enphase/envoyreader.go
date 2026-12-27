@@ -30,6 +30,8 @@ const (
 	httpClientTimeout  = 10 * time.Second
 	tokenRefreshBuffer = 3600 * time.Second // duration before expiry to refresh token
 
+	maxEnvoyResponseBytes = 16 << 20
+
 	// HTTP transport tuning. Envoy is a single host on the LAN, so a small pool
 	// with a long idle timeout keeps the TCP/TLS connection alive across polls
 	// and avoids re-resolving DNS and re-negotiating TLS on every read.
@@ -291,9 +293,12 @@ func queryEnvoy(ctx context.Context, url string, token string, logger *slog.Logg
 		}
 	}()
 
-	body, err := io.ReadAll(response.Body)
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxEnvoyResponseBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("%w: failed to read response body: %w", domain.ErrDeviceUnavailable, err)
+	}
+	if len(body) > maxEnvoyResponseBytes {
+		return nil, fmt.Errorf("response exceeds %d bytes", maxEnvoyResponseBytes)
 	}
 
 	if response.StatusCode >= http.StatusInternalServerError {

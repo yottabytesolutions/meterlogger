@@ -178,7 +178,7 @@ func assertAt(t *testing.T, row recordedRow, want time.Time) {
 
 func TestNewQuestDbHeatTelegramWriter(t *testing.T) {
 	client, _ := newTestDBClient()
-	store := NewQuestDBHeatTelegramWriter(t.Context(), client, "heat_table", testLogger())
+	store := NewQuestDBHeatTelegramWriter(client, "heat_table", testLogger())
 	if store == nil {
 		t.Error("NewQuestDBHeatTelegramWriter returned nil")
 	}
@@ -186,7 +186,7 @@ func TestNewQuestDbHeatTelegramWriter(t *testing.T) {
 
 func TestHeatTelegramStore_StoreHeatTelegram(t *testing.T) {
 	client, sender := newTestDBClient()
-	store := NewQuestDBHeatTelegramWriter(t.Context(), client, "heat", testLogger())
+	store := NewQuestDBHeatTelegramWriter(client, "heat", testLogger())
 	ts := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	telegram := domain.HeatTelegram{
 		MeterID:        "test",
@@ -224,7 +224,7 @@ func TestHeatTelegramStore_StoreHeatTelegram(t *testing.T) {
 
 func TestHeatTelegramStore_Flush(t *testing.T) {
 	client, _ := newTestDBClient()
-	store := NewQuestDBHeatTelegramWriter(t.Context(), client, "heat", testLogger())
+	store := NewQuestDBHeatTelegramWriter(client, "heat", testLogger())
 	err := store.Flush(context.Background())
 	if err != nil {
 		t.Errorf("Flush() unexpected error: %v", err)
@@ -233,7 +233,7 @@ func TestHeatTelegramStore_Flush(t *testing.T) {
 
 func TestHeatTelegramStore_Close(t *testing.T) {
 	client, _ := newTestDBClient()
-	store := NewQuestDBHeatTelegramWriter(t.Context(), client, "heat", testLogger())
+	store := NewQuestDBHeatTelegramWriter(client, "heat", testLogger())
 	err := store.Close()
 	if err != nil {
 		t.Errorf("Close() unexpected error: %v", err)
@@ -244,7 +244,7 @@ func TestHeatTelegramStore_Close(t *testing.T) {
 
 func TestNewQuestDbSolarWriter(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBSolarWriter(t.Context(), client, "solar", testLogger())
+	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
 	if writer == nil {
 		t.Error("NewQuestDBSolarWriter returned nil")
 	}
@@ -252,7 +252,7 @@ func TestNewQuestDbSolarWriter(t *testing.T) {
 
 func TestSolarWriter_StoreSolarData_NoInverters(t *testing.T) {
 	client, sender := newTestDBClient()
-	writer := NewQuestDBSolarWriter(t.Context(), client, "solar", testLogger())
+	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
 	ts := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	data := domain.SolarData{
 		Gateway:      domain.SolarGateway{Serial: "12345"},
@@ -277,7 +277,7 @@ func TestSolarWriter_StoreSolarData_NoInverters(t *testing.T) {
 
 func TestSolarWriter_StoreSolarData_WithInverters(t *testing.T) {
 	client, sender := newTestDBClient()
-	writer := NewQuestDBSolarWriter(t.Context(), client, "solar", testLogger())
+	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
 	readingTime := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	reportTime := time.Date(2026, 7, 1, 11, 59, 0, 0, time.UTC)
 	data := domain.SolarData{
@@ -324,7 +324,7 @@ func TestSolarWriter_StoreSolarData_WithInverters(t *testing.T) {
 
 func TestSolarWriter_Flush(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBSolarWriter(t.Context(), client, "solar", testLogger())
+	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
 	err := writer.Flush(context.Background())
 	if err != nil {
 		t.Errorf("Flush() unexpected error: %v", err)
@@ -333,7 +333,7 @@ func TestSolarWriter_Flush(t *testing.T) {
 
 func TestSolarWriter_Close(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBSolarWriter(t.Context(), client, "solar", testLogger())
+	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
 	err := writer.Close()
 	if err != nil {
 		t.Errorf("Close() unexpected error: %v", err)
@@ -344,7 +344,7 @@ func TestSolarWriter_Close(t *testing.T) {
 
 func TestNewQuestDbGridWriter(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBGridWriter(t.Context(), client, "grid", testLogger())
+	writer := NewQuestDBGridWriter(client, "grid", testLogger())
 	if writer == nil {
 		t.Error("NewQuestDBGridWriter returned nil")
 	}
@@ -352,7 +352,7 @@ func TestNewQuestDbGridWriter(t *testing.T) {
 
 func TestGridStore_StoreGridTelegram(t *testing.T) {
 	client, sender := newTestDBClient()
-	writer := NewQuestDBGridWriter(t.Context(), client, "grid", testLogger())
+	writer := NewQuestDBGridWriter(client, "grid", testLogger())
 	ts := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	telegram := domain.GridTelegram{
 		Time:             ts,
@@ -401,7 +401,7 @@ func TestGridStore_StoreGridTelegram(t *testing.T) {
 // writes no timestamp column: the zero time is not representable in ILP.
 func TestGridStore_ZeroDemandTimeOmitted(t *testing.T) {
 	client, sender := newTestDBClient()
-	writer := NewQuestDBGridWriter(t.Context(), client, "grid", testLogger())
+	writer := NewQuestDBGridWriter(client, "grid", testLogger())
 	ts := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	if err := writer.StoreGridTelegram(context.Background(), domain.GridTelegram{Time: ts}); err != nil {
 		t.Fatalf("StoreGridTelegram() unexpected error: %v", err)
@@ -415,7 +415,7 @@ func TestGridStore_ZeroDemandTimeOmitted(t *testing.T) {
 
 func TestGridStore_Flush(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBGridWriter(t.Context(), client, "grid", testLogger())
+	writer := NewQuestDBGridWriter(client, "grid", testLogger())
 	err := writer.Flush(context.Background())
 	if err != nil {
 		t.Errorf("Flush() unexpected error: %v", err)
@@ -424,7 +424,7 @@ func TestGridStore_Flush(t *testing.T) {
 
 func TestGridStore_Close(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBGridWriter(t.Context(), client, "grid", testLogger())
+	writer := NewQuestDBGridWriter(client, "grid", testLogger())
 	err := writer.Close()
 	if err != nil {
 		t.Errorf("Close() unexpected error: %v", err)
@@ -435,7 +435,7 @@ func TestGridStore_Close(t *testing.T) {
 
 func TestNewQuestDBGasWriter(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBGasWriter(t.Context(), client, "gas", testLogger())
+	writer := NewQuestDBGasWriter(client, "gas", testLogger())
 	if writer == nil {
 		t.Error("NewQuestDBGasWriter returned nil")
 	}
@@ -444,7 +444,7 @@ func TestNewQuestDBGasWriter(t *testing.T) {
 //nolint:dupl // gas, water and thermal writer tests share the same shape but cover distinct domain types
 func TestQuestDBGasWriter_StoreGasReading(t *testing.T) {
 	client, sender := newTestDBClient()
-	writer := NewQuestDBGasWriter(t.Context(), client, "gas", testLogger())
+	writer := NewQuestDBGasWriter(client, "gas", testLogger())
 	capturedAt := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	receivedAt := capturedAt.Add(90 * time.Second)
 	reading := domain.GasReading{
@@ -471,7 +471,7 @@ func TestQuestDBGasWriter_StoreGasReading(t *testing.T) {
 
 func TestQuestDBGasWriter_StoreGasReading_WriteError(t *testing.T) {
 	client := newTestDBClientWith(&mockLineSender{atErr: errTest})
-	writer := NewQuestDBGasWriter(t.Context(), client, "gas", testLogger())
+	writer := NewQuestDBGasWriter(client, "gas", testLogger())
 	if err := writer.StoreGasReading(context.Background(), domain.GasReading{}); err == nil {
 		t.Error("StoreGasReading should return error when sender fails")
 	}
@@ -479,7 +479,7 @@ func TestQuestDBGasWriter_StoreGasReading_WriteError(t *testing.T) {
 
 func TestQuestDBGasWriter_Flush(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBGasWriter(t.Context(), client, "gas", testLogger())
+	writer := NewQuestDBGasWriter(client, "gas", testLogger())
 	if err := writer.Flush(context.Background()); err != nil {
 		t.Errorf("Flush() unexpected error: %v", err)
 	}
@@ -487,7 +487,7 @@ func TestQuestDBGasWriter_Flush(t *testing.T) {
 
 func TestQuestDBGasWriter_Close(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBGasWriter(t.Context(), client, "gas", testLogger())
+	writer := NewQuestDBGasWriter(client, "gas", testLogger())
 	if err := writer.Close(); err != nil {
 		t.Errorf("Close() unexpected error: %v", err)
 	}
@@ -497,7 +497,7 @@ func TestQuestDBGasWriter_Close(t *testing.T) {
 
 func TestNewQuestDBWaterWriter(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBWaterWriter(t.Context(), client, "water", testLogger())
+	writer := NewQuestDBWaterWriter(client, "water", testLogger())
 	if writer == nil {
 		t.Error("NewQuestDBWaterWriter returned nil")
 	}
@@ -506,7 +506,7 @@ func TestNewQuestDBWaterWriter(t *testing.T) {
 //nolint:dupl // gas, water and thermal writer tests share the same shape but cover distinct domain types
 func TestQuestDBWaterWriter_StoreWaterReading(t *testing.T) {
 	client, sender := newTestDBClient()
-	writer := NewQuestDBWaterWriter(t.Context(), client, "water", testLogger())
+	writer := NewQuestDBWaterWriter(client, "water", testLogger())
 	capturedAt := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	receivedAt := capturedAt.Add(90 * time.Second)
 	reading := domain.WaterReading{
@@ -533,7 +533,7 @@ func TestQuestDBWaterWriter_StoreWaterReading(t *testing.T) {
 
 func TestQuestDBWaterWriter_StoreWaterReading_WriteError(t *testing.T) {
 	client := newTestDBClientWith(&mockLineSender{atErr: errTest})
-	writer := NewQuestDBWaterWriter(t.Context(), client, "water", testLogger())
+	writer := NewQuestDBWaterWriter(client, "water", testLogger())
 	if err := writer.StoreWaterReading(context.Background(), domain.WaterReading{}); err == nil {
 		t.Error("StoreWaterReading should return error when sender fails")
 	}
@@ -541,7 +541,7 @@ func TestQuestDBWaterWriter_StoreWaterReading_WriteError(t *testing.T) {
 
 func TestQuestDBWaterWriter_Flush(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBWaterWriter(t.Context(), client, "water", testLogger())
+	writer := NewQuestDBWaterWriter(client, "water", testLogger())
 	if err := writer.Flush(context.Background()); err != nil {
 		t.Errorf("Flush() unexpected error: %v", err)
 	}
@@ -549,7 +549,7 @@ func TestQuestDBWaterWriter_Flush(t *testing.T) {
 
 func TestQuestDBWaterWriter_Close(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBWaterWriter(t.Context(), client, "water", testLogger())
+	writer := NewQuestDBWaterWriter(client, "water", testLogger())
 	if err := writer.Close(); err != nil {
 		t.Errorf("Close() unexpected error: %v", err)
 	}
@@ -559,7 +559,7 @@ func TestQuestDBWaterWriter_Close(t *testing.T) {
 
 func TestNewQuestDBThermalWriter(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBThermalWriter(t.Context(), client, "thermal", testLogger())
+	writer := NewQuestDBThermalWriter(client, "thermal", testLogger())
 	if writer == nil {
 		t.Error("NewQuestDBThermalWriter returned nil")
 	}
@@ -568,7 +568,7 @@ func TestNewQuestDBThermalWriter(t *testing.T) {
 //nolint:dupl // gas, water and thermal writer tests share the same shape but cover distinct domain types
 func TestQuestDBThermalWriter_StoreThermalReading(t *testing.T) {
 	client, sender := newTestDBClient()
-	writer := NewQuestDBThermalWriter(t.Context(), client, "thermal", testLogger())
+	writer := NewQuestDBThermalWriter(client, "thermal", testLogger())
 	capturedAt := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	receivedAt := capturedAt.Add(90 * time.Second)
 	reading := domain.ThermalReading{
@@ -595,7 +595,7 @@ func TestQuestDBThermalWriter_StoreThermalReading(t *testing.T) {
 
 func TestQuestDBThermalWriter_StoreThermalReading_WriteError(t *testing.T) {
 	client := newTestDBClientWith(&mockLineSender{atErr: errTest})
-	writer := NewQuestDBThermalWriter(t.Context(), client, "thermal", testLogger())
+	writer := NewQuestDBThermalWriter(client, "thermal", testLogger())
 	if err := writer.StoreThermalReading(context.Background(), domain.ThermalReading{}); err == nil {
 		t.Error("StoreThermalReading should return error when sender fails")
 	}
@@ -603,7 +603,7 @@ func TestQuestDBThermalWriter_StoreThermalReading_WriteError(t *testing.T) {
 
 func TestQuestDBThermalWriter_Flush(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBThermalWriter(t.Context(), client, "thermal", testLogger())
+	writer := NewQuestDBThermalWriter(client, "thermal", testLogger())
 	if err := writer.Flush(context.Background()); err != nil {
 		t.Errorf("Flush() unexpected error: %v", err)
 	}
@@ -611,7 +611,7 @@ func TestQuestDBThermalWriter_Flush(t *testing.T) {
 
 func TestQuestDBThermalWriter_Close(t *testing.T) {
 	client, _ := newTestDBClient()
-	writer := NewQuestDBThermalWriter(t.Context(), client, "thermal", testLogger())
+	writer := NewQuestDBThermalWriter(client, "thermal", testLogger())
 	if err := writer.Close(); err != nil {
 		t.Errorf("Close() unexpected error: %v", err)
 	}
@@ -621,7 +621,7 @@ func TestQuestDBThermalWriter_Close(t *testing.T) {
 
 func TestNewDucoQuestDBRepository(t *testing.T) {
 	client, _ := newTestDBClient()
-	repo := NewDucoQuestDBRepository(t.Context(), client, "ventilation", testLogger())
+	repo := NewDucoQuestDBRepository(client, "ventilation", testLogger())
 	if repo == nil {
 		t.Error("NewDucoQuestDBRepository returned nil")
 	}
@@ -629,7 +629,7 @@ func TestNewDucoQuestDBRepository(t *testing.T) {
 
 func TestDucoQuestDBRepository_StoreBoxStatus(t *testing.T) {
 	client, sender := newTestDBClient()
-	repo := NewDucoQuestDBRepository(t.Context(), client, "ventilation", testLogger())
+	repo := NewDucoQuestDBRepository(client, "ventilation", testLogger())
 	boxStatus := domain.DucoBoxStatus{
 		General: domain.General{RFHomeID: "home1", Time: 12345},
 		EnergyCalib: domain.EnergyCalib{
@@ -662,7 +662,7 @@ func TestDucoQuestDBRepository_StoreBoxStatus(t *testing.T) {
 
 func TestDucoQuestDBRepository_StoreNodeData_RFSensor(t *testing.T) {
 	client, sender := newTestDBClient()
-	repo := NewDucoQuestDBRepository(t.Context(), client, "ventilation", testLogger())
+	repo := NewDucoQuestDBRepository(client, "ventilation", testLogger())
 	readingTime := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	node := domain.DucoRFSensorStatus{
 		ReadingTime: readingTime,
@@ -690,7 +690,7 @@ func TestDucoQuestDBRepository_StoreNodeData_RFSensor(t *testing.T) {
 
 func TestDucoQuestDBRepository_StoreNodeData_BoxNode(t *testing.T) {
 	client, sender := newTestDBClient()
-	repo := NewDucoQuestDBRepository(t.Context(), client, "ventilation", testLogger())
+	repo := NewDucoQuestDBRepository(client, "ventilation", testLogger())
 	readingTime := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	node := domain.DucoNodeBoxStatus{
 		ReadingTime: readingTime,
@@ -716,7 +716,7 @@ func TestDucoQuestDBRepository_StoreNodeData_BoxNode(t *testing.T) {
 
 func TestDucoQuestDBRepository_StoreNodeData_Valve(t *testing.T) {
 	client, sender := newTestDBClient()
-	repo := NewDucoQuestDBRepository(t.Context(), client, "ventilation", testLogger())
+	repo := NewDucoQuestDBRepository(client, "ventilation", testLogger())
 	readingTime := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	node := domain.DucoNodeBoxValveStatus{
 		ReadingTime: readingTime,
@@ -742,7 +742,7 @@ type unknownQDBNode struct{ domain.BaseDucoNodeStatus }
 
 func TestDucoQuestDBRepository_StoreNodeData_Unknown(t *testing.T) {
 	client, sender := newTestDBClient()
-	repo := NewDucoQuestDBRepository(t.Context(), client, "ventilation", testLogger())
+	repo := NewDucoQuestDBRepository(client, "ventilation", testLogger())
 	if err := repo.StoreNodeData(context.Background(), unknownQDBNode{}); err != nil {
 		t.Errorf("StoreNodeData(unknown) should not error: %v", err)
 	}
@@ -751,7 +751,7 @@ func TestDucoQuestDBRepository_StoreNodeData_Unknown(t *testing.T) {
 
 func TestDucoQuestDBRepository_Flush(t *testing.T) {
 	client, _ := newTestDBClient()
-	repo := NewDucoQuestDBRepository(t.Context(), client, "ventilation", testLogger())
+	repo := NewDucoQuestDBRepository(client, "ventilation", testLogger())
 	err := repo.Flush(context.Background())
 	if err != nil {
 		t.Errorf("Flush() unexpected error: %v", err)
@@ -760,7 +760,7 @@ func TestDucoQuestDBRepository_Flush(t *testing.T) {
 
 func TestDucoQuestDBRepository_Close(t *testing.T) {
 	client, _ := newTestDBClient()
-	repo := NewDucoQuestDBRepository(t.Context(), client, "ventilation", testLogger())
+	repo := NewDucoQuestDBRepository(client, "ventilation", testLogger())
 	err := repo.Close()
 	if err != nil {
 		t.Errorf("Close() unexpected error: %v", err)
@@ -797,7 +797,7 @@ func (m *mockLineSenderWithCloseErr) Close(_ context.Context) error {
 
 func TestSolarWriter_StoreSolarData_WriteError(t *testing.T) {
 	client := newTestDBClientWith(&mockLineSender{atErr: errTest})
-	writer := NewQuestDBSolarWriter(t.Context(), client, "solar", testLogger())
+	writer := NewQuestDBSolarWriter(client, "solar", testLogger())
 	data := domain.SolarData{
 		Gateway:      domain.SolarGateway{Serial: "serial"},
 		ProductionWh: 1000.0,

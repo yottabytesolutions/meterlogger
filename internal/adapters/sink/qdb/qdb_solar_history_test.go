@@ -23,11 +23,18 @@ type fakeHTTPAPI struct {
 	written []string
 	queries []string
 	denied  bool
+
+	rejectedWrites int
 }
 
 func (f *fakeHTTPAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if user, password, ok := r.BasicAuth(); !ok || user != "admin" || password != "secret" {
 		f.denied = true
+	}
+	if r.Method == http.MethodPost && f.rejectedWrites > 0 {
+		f.rejectedWrites--
+		http.Error(w, `{"code":"invalid","message":"rejected"}`, http.StatusBadRequest)
+		return
 	}
 	if r.Method == http.MethodPost {
 		body, _ := io.ReadAll(r.Body)
@@ -48,15 +55,26 @@ func (f *fakeHTTPAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, `{"ddl":"OK"}`)
 }
 
-func newHistoryStore(t *testing.T, api *fakeHTTPAPI) (*SolarHistoryStore, error) {
+func newHistoryStore(t *testing.T, api *fakeHTTPAPI) *SolarHistoryStore {
 	t.Helper()
-	return NewSolarHistoryStore(t.Context(), startHTTPAPI(t, api), "solar")
+	store := NewSolarHistoryStore(startHTTPAPI(t, api), "solar", testLogger())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	return store
 }
 
-func startHTTPAPI(t *testing.T, api *fakeHTTPAPI) Config {
+func startHTTPAPI(t *testing.T, api http.Handler) Config {
 	t.Helper()
 	server := httptest.NewServer(api)
 	t.Cleanup(server.Close)
+	return configFor(t, server)
+}
+
+func configFor(t *testing.T, server *httptest.Server) Config {
+	t.Helper()
 	host, port, err := net.SplitHostPort(server.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -68,36 +86,38 @@ func startHTTPAPI(t *testing.T, api *fakeHTTPAPI) Config {
 	return Config{Host: host, HTTPPort: portNumber, User: "admin", Password: "secret"}
 }
 
-func summerDay(t *testing.T, samples int) domain.SolarDay {
+const gatewaySerial = "ECU1"
+
+func amsterdam(t *testing.T) *time.Location {
 	t.Helper()
 	loc, err := time.LoadLocation("Europe/Amsterdam")
 	if err != nil {
 		t.Fatal(err)
 	}
-	date := domain.Date{Year: 2026, Month: time.June, Day: 21}
-	day := domain.SolarDay{GatewaySerial: "ECU1", Date: date, Start: date.Start(loc)}
+	return loc
+}
+
+func summerDay(t *testing.T, samples int) domain.SolarDay {
+	t.Helper()
+	day := domain.SolarDay{Date: domain.Date{Year: 2026, Month: time.June, Day: 21}}
 	for i := range samples {
-		day.Samples = append(
-			day.Samples,
-			domain.PowerSample{Time: day.Start.Add(time.Duration(i) * time.Hour), Watt: 5},
-		)
+		day.Samples = append(day.Samples, domain.PowerSample{
+			Time: day.Date.Start(amsterdam(t)).Add(time.Duration(i) * time.Hour), Watt: 5,
+		})
 	}
 	return day
 }
 
 func TestSolarHistoryStore_ReadSolarArchive(t *testing.T) {
-	store, err := newHistoryStore(t, &fakeHTTPAPI{answers: map[string]string{
+	store := newHistoryStore(t, &fakeHTTPAPI{answers: map[string]string{
 		"to_timezone": `{"dataset":[["2026-06-21T00:00:00.000000Z",200],["2026-06-22T00:00:00.000000Z",199]]}`,
 		"SampleCount FROM": `{"dataset":[["2026-06-20T22:00:00.000000Z",24800.0,200],
 			["2026-06-21T22:00:00.000000Z",9000.0,200],["2026-06-22T22:00:00.000000Z",0.0,0]]}`,
 		"_backfill_failures": `{"dataset":[["2026-06-21T22:00:00.000000Z",3,"2026-06-25T22:30:00.000000Z"]]}`,
 	}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	june := func(day int) domain.Date { return domain.Date{Year: 2026, Month: time.June, Day: day} }
 
-	got, err := store.ReadSolarArchive(context.Background(), "ECU1", summerDay(t, 0).Start.Location())
+	got, err := store.ReadSolarArchive(context.Background(), gatewaySerial, amsterdam(t))
 	if err != nil {
 		t.Fatalf("ReadSolarArchive: %v", err)
 	}
@@ -113,27 +133,32 @@ func TestSolarHistoryStore_ReadSolarArchive(t *testing.T) {
 func TestSolarHistoryStore_ReadSolarArchiveFails(t *testing.T) {
 	for _, query := range []string{"to_timezone", "SampleCount FROM", "_backfill_failures\" WHERE"} {
 		for _, answer := range []string{`{"error":"denied"}`, `{"dataset":[[1]]}`} {
-			store, err := newHistoryStore(t, &fakeHTTPAPI{answers: map[string]string{query: answer}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err = store.ReadSolarArchive(context.Background(), "ECU1", time.UTC); err == nil {
+			store := newHistoryStore(t, &fakeHTTPAPI{answers: map[string]string{query: answer}})
+			if _, err := store.ReadSolarArchive(context.Background(), gatewaySerial, time.UTC); err == nil {
 				t.Errorf("no error when %q returns %s", query, answer)
 			}
 		}
 	}
 }
 
+func TestSolarHistoryStore_ReadSolarArchiveNeedsNamedZone(t *testing.T) {
+	api := &fakeHTTPAPI{}
+	if _, err := newHistoryStore(t, api).ReadSolarArchive(t.Context(), gatewaySerial, time.Local); err == nil {
+		t.Error("no error for a time zone that QuestDB cannot name")
+	}
+	if len(api.queries) != 0 {
+		t.Errorf("queried QuestDB: %v", api.queries)
+	}
+}
+
 func TestSolarHistoryStore_RecordSolarCopyFailure(t *testing.T) {
 	api := &fakeHTTPAPI{}
-	store, err := newHistoryStore(t, api)
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := summerDay(t, 0).Start
-	err = store.RecordSolarCopyFailure(context.Background(), domain.SolarCopyFailure{
-		GatewaySerial: "ECU1", DayStart: start, Time: start.Add(time.Hour), Reason: "read: EOF",
-	})
+	day := summerDay(t, 0)
+	err := newHistoryStore(t, api).RecordSolarCopyFailure(
+		context.Background(), gatewaySerial, amsterdam(t), domain.SolarCopyFailure{
+			Date: day.Date, Time: day.Date.Start(amsterdam(t)).Add(time.Hour), Reason: "read: EOF",
+		},
+	)
 	if err != nil {
 		t.Fatalf("RecordSolarCopyFailure: %v", err)
 	}
@@ -160,11 +185,9 @@ func TestSolarHistoryStore_StoreSolarDay(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			api := &fakeHTTPAPI{answers: map[string]string{"SELECT count()": tt.stored}}
-			store, err := newHistoryStore(t, api)
-			if err != nil {
-				t.Fatal(err)
-			}
-			err = store.StoreSolarDay(context.Background(), summerDay(t, tt.samples))
+			err := newHistoryStore(t, api).StoreSolarDay(
+				context.Background(), gatewaySerial, amsterdam(t), summerDay(t, tt.samples),
+			)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("error = %v, want error %t", err, tt.wantErr)
 			}
@@ -181,15 +204,45 @@ func TestSolarHistoryStore_StoreSolarDay(t *testing.T) {
 	}
 }
 
-func TestNewSolarHistoryStore_Fails(t *testing.T) {
-	if _, err := newHistoryStore(
-		t,
-		&fakeHTTPAPI{answers: map[string]string{"CREATE": `{"error":"denied"}`}},
-	); err == nil {
-		t.Error("expected an error when the tables cannot be created")
+func TestSolarHistoryStore_WritesAgainAfterRejectedWrite(t *testing.T) {
+	api := &fakeHTTPAPI{answers: map[string]string{"SELECT count()": `{"dataset":[[3]]}`}, rejectedWrites: 1}
+	store := newHistoryStore(t, api)
+	day := summerDay(t, 3)
+
+	if err := store.StoreSolarDay(t.Context(), gatewaySerial, amsterdam(t), day); err == nil {
+		t.Fatal("no error for a rejected write")
 	}
-	if _, err := newHistoryStore(t, &fakeHTTPAPI{answers: map[string]string{"CREATE": "<html>"}}); err == nil {
-		t.Error("expected an error for a reply that is not JSON")
+	if err := store.StoreSolarDay(t.Context(), gatewaySerial, amsterdam(t), day); err != nil {
+		t.Fatalf("StoreSolarDay after a rejected write: %v", err)
+	}
+	if len(api.written) != 4 {
+		t.Errorf("wrote %d rows, want the 3 samples and the day once: %v", len(api.written), api.written)
+	}
+}
+
+func TestSolarHistoryStore_PrepareSolarArchive(t *testing.T) {
+	tests := map[string]struct {
+		answer  string
+		wantErr bool
+	}{
+		"tables created": {`{"ddl":"OK"}`, false},
+		"denied":         {`{"error":"denied"}`, true},
+		"not JSON":       {"<html>", true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			api := &fakeHTTPAPI{answers: map[string]string{"CREATE": tt.answer}}
+			store := newHistoryStore(t, api)
+			if len(api.queries) != 0 {
+				t.Errorf("the constructor queried QuestDB: %v", api.queries)
+			}
+			if err := store.PrepareSolarArchive(t.Context()); (err != nil) != tt.wantErr {
+				t.Errorf("error = %v, want error %t", err, tt.wantErr)
+			}
+			if !tt.wantErr && len(api.queries) != 3 {
+				t.Errorf("ran %d statements, want one per table: %v", len(api.queries), api.queries)
+			}
+		})
 	}
 }
 

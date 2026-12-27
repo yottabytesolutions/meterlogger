@@ -47,12 +47,12 @@ type ecuStatus struct {
 }
 
 func parseHome(page []byte) (ecuStatus, error) {
-	rows, err := tableRows(page)
+	tables, err := pageTables(page)
 	if err != nil {
 		return ecuStatus{}, err
 	}
-	values := make(map[string]string, len(rows))
-	for _, cells := range rows {
+	values := make(map[string]string)
+	for _, cells := range slices.Concat(tables...) {
 		if len(cells) == 2 { //nolint:mnd // label and value
 			values[cells[0]] = cells[1]
 		}
@@ -77,19 +77,17 @@ func parseHome(page []byte) (ecuStatus, error) {
 // parseRealtime extracts one entry per inverter channel that has reported.
 // Report times are wall-clock times in loc, the time zone the ECU is set to.
 func parseRealtime(page []byte, loc *time.Location) ([]domain.InverterDetails, error) {
-	rows, err := tableRows(page)
+	tables, err := pageTables(page)
 	if err != nil {
 		return nil, err
 	}
-	header := slices.IndexFunc(rows, func(cells []string) bool {
-		return len(cells) == columnCount && cells[colID] == headerID
-	})
-	if header < 0 {
+	rows, found := inverterRows(tables)
+	if !found {
 		return nil, errors.New("inverter table not found; the ECU interface language must be English")
 	}
 
 	var channels []domain.InverterDetails
-	for _, cells := range rows[header+1:] {
+	for _, cells := range rows {
 		if len(cells) != columnCount {
 			return nil, fmt.Errorf("unexpected row %q", cells)
 		}
@@ -103,6 +101,19 @@ func parseRealtime(page []byte, loc *time.Location) ([]domain.InverterDetails, e
 		channels = append(channels, channel)
 	}
 	return channels, nil
+}
+
+// inverterRows returns the rows below the header of the inverter table.
+func inverterRows(tables [][][]string) ([][]string, bool) {
+	for _, rows := range tables {
+		header := slices.IndexFunc(rows, func(cells []string) bool {
+			return len(cells) == columnCount && cells[colID] == headerID
+		})
+		if header >= 0 {
+			return rows[header+1:], true
+		}
+	}
+	return nil, false
 }
 
 func parseChannel(cells []string, loc *time.Location) (domain.InverterDetails, error) {
@@ -137,13 +148,21 @@ func parseField[T any](errs *fieldErrors, name, text string, parse func(string) 
 	return value
 }
 
-// channelNumber returns 2 for "404000000001-B".
+// channelNumber returns 2 for "404000000001-B" and for "404000000001-2". An
+// inverter with one channel has no suffix.
 func channelNumber(id string) (int, error) {
-	_, channel, _ := strings.Cut(id, "-")
-	if len(channel) != 1 || channel[0] < 'A' || channel[0] > 'Z' {
-		return 0, fmt.Errorf("no channel letter in %q", id)
+	_, channel, found := strings.Cut(id, "-")
+	if !found {
+		return 1, nil
 	}
-	return int(channel[0]-'A') + 1, nil
+	if len(channel) == 1 && channel[0] >= 'A' && channel[0] <= 'Z' {
+		return int(channel[0]-'A') + 1, nil
+	}
+	number, err := strconv.Atoi(channel)
+	if err != nil || number < 1 {
+		return 0, fmt.Errorf("no channel letter or number in %q", id)
+	}
+	return number, nil
 }
 
 func optionalNumber(s string) (float64, error) {

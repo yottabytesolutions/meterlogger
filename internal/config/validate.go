@@ -59,6 +59,7 @@ func Validate(cfg Config, sourceFilter string) []string {
 
 	errs = append(errs, sinkFieldErrors(cfg)...)
 	errs = append(errs, sourceFieldErrors(cfg)...)
+	errs = append(errs, tableNameErrors(cfg)...)
 
 	return errs
 }

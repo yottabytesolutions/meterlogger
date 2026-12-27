@@ -17,15 +17,10 @@ type DucoQuestDBRepository struct {
 }
 
 func NewDucoQuestDBRepository(
-	ctx context.Context,
 	client *DBClient,
 	table string,
 	logger *slog.Logger,
 ) *DucoQuestDBRepository {
-	client.replaceRowsByKey(ctx, table+"_box_general", "rfHomeId")
-	for _, nodes := range []string{"_node", "_box_node", "_valve"} {
-		client.replaceRowsByKey(ctx, table+nodes, "node")
-	}
 	return &DucoQuestDBRepository{
 		client: client,
 		table:  table,

@@ -27,12 +27,10 @@ type HeatTelegramStore struct {
 }
 
 func NewQuestDBHeatTelegramWriter(
-	ctx context.Context,
 	client *DBClient,
 	table string,
 	logger *slog.Logger,
 ) *HeatTelegramStore {
-	client.replaceRowsByKey(ctx, table, "serial")
 	return &HeatTelegramStore{
 		client: client,
 		table:  table,

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,37 +14,56 @@ import (
 )
 
 type fakeHistory struct {
-	history domain.SolarHistory
-	days    map[domain.Date]float64
-	broken  map[domain.Date]bool
-	down    bool
-	fetched []domain.Date
-	tried   map[domain.Date]int
+	history  domain.SolarHistory
+	days     map[domain.Date]float64
+	unusable map[domain.Date]bool
+	down     bool
+	daysDown bool
+	dropped  map[domain.Date]int
+	failure  error
+	fetched  []domain.Date
+	tried    map[domain.Date]int
+
+	mu   sync.Mutex
+	runs int
+}
+
+func (f *fakeHistory) runCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.runs
 }
 
 func (f *fakeHistory) ReadSolarHistory(context.Context) (domain.SolarHistory, error) {
+	f.mu.Lock()
+	f.runs++
+	f.mu.Unlock()
 	if f.down {
 		return domain.SolarHistory{}, domain.ErrDeviceUnavailable
 	}
-	return f.history, nil
+	return f.history, f.failure
 }
 
-func (f *fakeHistory) ReadSolarDay(
-	_ context.Context, history domain.SolarHistory, date domain.Date,
-) (domain.SolarDay, error) {
+func (f *fakeHistory) ReadSolarDay(_ context.Context, date domain.Date, _ *time.Location) (domain.SolarDay, error) {
 	f.tried[date]++
-	if f.down || f.broken[date] {
+	if f.down || f.daysDown || f.dropped[date] >= f.tried[date] {
 		return domain.SolarDay{}, domain.ErrDeviceUnavailable
 	}
+	if f.unusable[date] {
+		return domain.SolarDay{}, domain.ErrSolarDayUnusable
+	}
 	f.fetched = append(f.fetched, date)
-	return domain.SolarDay{Date: date, Start: date.Start(history.Location), ProductionWh: f.days[date]}, nil
+	return domain.SolarDay{Date: date, ProductionWh: f.days[date]}, nil
 }
 
 type fakeHistoryStore struct {
-	days     map[domain.Date]float64
-	failures map[domain.Date]domain.SolarCopyFailures
-	err      error
+	days       map[domain.Date]float64
+	failures   map[domain.Date]domain.SolarCopyFailures
+	err        error
+	unprepared error
 }
+
+func (f *fakeHistoryStore) PrepareSolarArchive(context.Context) error { return f.unprepared }
 
 func (f *fakeHistoryStore) ReadSolarArchive(
 	context.Context, string, *time.Location,
@@ -51,18 +71,21 @@ func (f *fakeHistoryStore) ReadSolarArchive(
 	return domain.SolarArchive{ProductionWh: maps.Clone(f.days), Failures: maps.Clone(f.failures)}, nil
 }
 
-func (f *fakeHistoryStore) RecordSolarCopyFailure(_ context.Context, failure domain.SolarCopyFailure) error {
+func (f *fakeHistoryStore) RecordSolarCopyFailure(
+	_ context.Context, _ string, _ *time.Location, failure domain.SolarCopyFailure,
+) error {
 	if f.err != nil {
 		return f.err
 	}
-	date := domain.DateOf(failure.DayStart)
-	f.failures[date] = domain.SolarCopyFailures{
-		Count: f.failures[date].Count + 1, Last: domain.DateOf(failure.Time.UTC()),
+	f.failures[failure.Date] = domain.SolarCopyFailures{
+		Count: f.failures[failure.Date].Count + 1, Last: domain.DateOf(failure.Time.UTC()),
 	}
 	return nil
 }
 
-func (f *fakeHistoryStore) StoreSolarDay(_ context.Context, day domain.SolarDay) error {
+func (f *fakeHistoryStore) StoreSolarDay(
+	_ context.Context, _ string, _ *time.Location, day domain.SolarDay,
+) error {
 	if f.err != nil {
 		return f.err
 	}
@@ -77,10 +100,10 @@ func daysAgo(n int) domain.Date {
 
 func newBackfill(days int) (*fakeHistory, *fakeHistoryStore) {
 	source := &fakeHistory{
-		history: domain.SolarHistory{Location: time.UTC, First: daysAgo(days)},
-		days:    map[domain.Date]float64{},
-		broken:  map[domain.Date]bool{},
-		tried:   map[domain.Date]int{},
+		history:  domain.SolarHistory{Location: time.UTC, First: daysAgo(days)},
+		days:     map[domain.Date]float64{},
+		unusable: map[domain.Date]bool{},
+		tried:    map[domain.Date]int{},
 	}
 	for n := 1; n <= days; n++ {
 		source.days[daysAgo(n)] = 1000
@@ -121,7 +144,7 @@ func TestSolarBackfill_CopiesEverythingOnceNewestFirst(t *testing.T) {
 func TestSolarBackfill_RetriesFailedDayNextNight(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		source, store := newBackfill(20)
-		source.broken[daysAgo(5)] = true
+		source.unusable[daysAgo(5)] = true
 		runBackfill(t, source, store, time.Minute)
 		runBackfill(t, source, store, time.Minute)
 		if len(store.days) != 19 || source.tried[daysAgo(5)] != 1 {
@@ -129,7 +152,7 @@ func TestSolarBackfill_RetriesFailedDayNextNight(t *testing.T) {
 				len(store.days), source.tried[daysAgo(5)])
 		}
 
-		source.broken = nil
+		source.unusable = nil
 		runBackfill(t, source, store, 25*time.Hour+time.Minute)
 		if _, stored := store.days[daysAgo(5)]; !stored {
 			t.Error("the day is not stored after the next night")
@@ -139,20 +162,20 @@ func TestSolarBackfill_RetriesFailedDayNextNight(t *testing.T) {
 
 func TestSolarBackfill_StopsTryingLostDays(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		const block = 3 * maxConsecutiveErrors
+		const block = 15
 		source, store := newBackfill(100)
 		for n := 10; n < 10+block; n++ {
-			source.broken[daysAgo(n)] = true
+			source.unusable[daysAgo(n)] = true
 		}
 		runBackfill(t, source, store, time.Hour)
 		if len(store.days) != 100-block {
-			t.Fatalf("stored %d days, want all but the %d broken ones", len(store.days), block)
+			t.Fatalf("stored %d days, want all but the %d unusable ones", len(store.days), block)
 		}
 
 		runBackfill(t, source, store, 30*24*time.Hour)
 		tried := maps.Clone(source.tried)
 		runBackfill(t, source, store, 30*24*time.Hour)
-		for date := range source.broken {
+		for date := range source.unusable {
 			if source.tried[date] != tried[date] || tried[date] != store.failures[date].Count {
 				t.Errorf("%s tried %d times, then %d times", date, tried[date], source.tried[date])
 			}
@@ -160,13 +183,24 @@ func TestSolarBackfill_StopsTryingLostDays(t *testing.T) {
 	})
 }
 
-func TestSolarBackfill_ResumesAfterOutage(t *testing.T) {
+// Only an answer that is unusable for a day counts against that day. An outage
+// that outlasts the attempts a day gets must not cost any day.
+func TestSolarBackfill_OutageCostsNoDay(t *testing.T) {
 	outages := map[string]func(source *fakeHistory, store *fakeHistoryStore, down bool){
-		"gateway": func(source *fakeHistory, _ *fakeHistoryStore, down bool) { source.down = down },
-		"store": func(_ *fakeHistory, store *fakeHistoryStore, down bool) {
+		"gateway unavailable": func(source *fakeHistory, _ *fakeHistoryStore, down bool) { source.down = down },
+		"gateway overloaded by the days": func(source *fakeHistory, _ *fakeHistoryStore, down bool) {
+			source.daysDown = down
+		},
+		"store fails": func(_ *fakeHistory, store *fakeHistoryStore, down bool) {
 			store.err = nil
 			if down {
 				store.err = errors.New("disk full")
+			}
+		},
+		"tables cannot be created": func(_ *fakeHistory, store *fakeHistoryStore, down bool) {
+			store.unprepared = nil
+			if down {
+				store.unprepared = errors.New("connection refused")
 			}
 		},
 	}
@@ -174,16 +208,77 @@ func TestSolarBackfill_ResumesAfterOutage(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			replaceProcessKiller(t, func() { t.Error("backfill terminated the process") })
 			synctest.Test(t, func(t *testing.T) {
+				const outageDays = 2 * 7
 				source, store := newBackfill(100)
 				setOutage(source, store, true)
-				runBackfill(t, source, store, time.Hour)
-				if len(store.days) != 0 || len(source.fetched) > 7*maxConsecutiveErrors {
-					t.Fatalf("stored %d and fetched %d days during the outage", len(store.days), len(source.fetched))
+				runBackfill(t, source, store, outageDays*24*time.Hour)
+				if len(store.days) != 0 || len(store.failures) != 0 {
+					t.Fatalf("stored %d days and recorded %d failures during the outage, want none",
+						len(store.days), len(store.failures))
 				}
 				setOutage(source, store, false)
 				runBackfill(t, source, store, time.Minute)
-				if len(store.days) != 100 {
-					t.Errorf("stored %d days after the outage, want 100", len(store.days))
+				if want := 100 + outageDays; len(store.days) != want {
+					t.Errorf("stored %d days after the outage, want %d", len(store.days), want)
+				}
+			})
+		})
+	}
+}
+
+func TestSolarBackfill_DroppedRequestDelaysOnlyItsDay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		source, store := newBackfill(20)
+		source.dropped = map[domain.Date]int{daysAgo(3): 1, daysAgo(4): 1, daysAgo(12): 1}
+		ctx, cancel := context.WithCancel(t.Context())
+		go NewSolarBackfillService(source, store, testLogger()).Start(ctx)
+
+		time.Sleep(backfillRetryDelay + time.Minute)
+		cancel()
+		synctest.Wait()
+		if runs := source.runCount(); runs != 2 {
+			t.Errorf("%d runs, want the first and one retry", runs)
+		}
+		if len(store.days) != 20 || len(store.failures) != 0 {
+			t.Errorf("stored %d days and recorded %d failures, want 20 and 0",
+				len(store.days), len(store.failures))
+		}
+		for date := range source.dropped {
+			if source.tried[date] != 2 {
+				t.Errorf("%s read %d times, want 2", date, source.tried[date])
+			}
+		}
+	})
+}
+
+func TestSolarBackfill_RetriesSoonOnlyWhenGatewayIsUnavailable(t *testing.T) {
+	tests := map[string]struct {
+		fail          func(source *fakeHistory, store *fakeHistoryStore)
+		runsFirstHour int
+	}{
+		"gateway unavailable": {func(source *fakeHistory, _ *fakeHistoryStore) { source.down = true }, 6},
+		"gateway without history": {
+			func(source *fakeHistory, _ *fakeHistoryStore) { source.failure = errors.New("status 404") }, 1,
+		},
+		"store fails": {func(_ *fakeHistory, store *fakeHistoryStore) { store.err = errors.New("disk full") }, 1},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				source, store := newBackfill(10)
+				tt.fail(source, store)
+				ctx, cancel := context.WithCancel(t.Context())
+				go NewSolarBackfillService(source, store, testLogger()).Start(ctx)
+
+				time.Sleep(55 * time.Minute)
+				if runs := source.runCount(); runs != tt.runsFirstHour {
+					t.Errorf("%d runs in the first hour, want %d", runs, tt.runsFirstHour)
+				}
+				time.Sleep(25 * time.Hour)
+				cancel()
+				synctest.Wait()
+				if source.runCount() <= tt.runsFirstHour {
+					t.Error("no run in the next night")
 				}
 			})
 		})

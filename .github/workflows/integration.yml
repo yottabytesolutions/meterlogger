@@ -17,8 +17,6 @@ permissions:
 jobs:
   databases:
     runs-on: ubuntu-latest
-    # QuestDB is deliberately absent: it has no official image with a
-    # service-container-friendly health check, so its test is for local runs.
     services:
       postgres:
         image: postgres:17
@@ -85,6 +83,14 @@ jobs:
           --health-timeout 5s
           --health-retries 24
 
+      # The image has no health check command. A step waits for the HTTP API,
+      # which is on 9010 because ClickHouse has 9000.
+      questdb:
+        image: questdb/questdb:10.4.0
+        ports:
+          - 9009:9009
+          - 9010:9000
+
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -100,8 +106,17 @@ jobs:
           --user root:taosdata --data 'CREATE DATABASE IF NOT EXISTS meterlogger'
           http://127.0.0.1:6041/rest/sql
 
+      - name: Wait for QuestDB
+        run: >-
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors
+          --get --data-urlencode 'query=SELECT 1'
+          http://127.0.0.1:9010/exec
+
       - name: Run integration tests
         env:
+          QUESTDB_HOST: 127.0.0.1
+          QUESTDB_PORT: '9009'
+          QUESTDB_HTTP_PORT: '9010'
           POSTGRES_HOST: 127.0.0.1
           POSTGRES_PORT: '5432'
           POSTGRES_USER: meter

@@ -2,6 +2,8 @@ package domain
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 )
 
@@ -12,23 +14,20 @@ type Date struct {
 	Day   int
 }
 
-// DateOf returns the calendar day of t in the location of t.
 func DateOf(t time.Time) Date {
 	year, month, day := t.Date()
 	return Date{year, month, day}
 }
 
-// Start returns the first instant of the day in loc.
 func (d Date) Start(loc *time.Location) time.Time {
 	return time.Date(d.Year, d.Month, d.Day, 0, 0, 0, 0, loc)
 }
 
-// AddDays returns the date n days later, or earlier for a negative n.
+// AddDays accepts a negative n.
 func (d Date) AddDays(n int) Date {
 	return DateOf(d.Start(time.UTC).AddDate(0, 0, n))
 }
 
-// Before reports whether d is earlier than other.
 func (d Date) Before(other Date) bool {
 	return d.Start(time.UTC).Before(other.Start(time.UTC))
 }
@@ -37,13 +36,17 @@ func (d Date) String() string {
 	return d.Start(time.UTC).Format(time.DateOnly)
 }
 
-// PowerSample is the system power at one moment.
+// ErrSolarDayUnusable marks what a gateway answered for one day as unusable. It
+// counts against that day only. Every other error says nothing about the day.
+var ErrSolarDayUnusable = errors.New("unusable solar day")
+
 type PowerSample struct {
 	Time time.Time
 	Watt float64
 }
 
-// SolarHistory outlines what a gateway remembers.
+// SolarHistory outlines what a gateway remembers. Its days are calendar days
+// in Location.
 type SolarHistory struct {
 	GatewaySerial string
 	Location      *time.Location
@@ -55,34 +58,55 @@ type SolarHistory struct {
 // have to add up to ProductionWh: gateways count energy that was produced while
 // they could not sample the power.
 type SolarDay struct {
-	GatewaySerial string
-	Date          Date
-	Start         time.Time
-	ProductionWh  float64
-	Samples       []PowerSample
+	Date         Date
+	ProductionWh float64
+	Samples      []PowerSample
+}
+
+// NewSolarDay rejects samples outside the day in loc and samples that share a
+// timestamp, so that a repository can count the samples of a day to tell
+// whether it holds all of them.
+func NewSolarDay(date Date, loc *time.Location, productionWh float64, samples []PowerSample) (SolarDay, error) {
+	seen := make(map[int64]struct{}, len(samples))
+	for _, sample := range samples {
+		if DateOf(sample.Time.In(loc)) != date {
+			return SolarDay{}, fmt.Errorf("%w: sample of %s does not belong to %s",
+				ErrSolarDayUnusable, sample.Time.In(loc), date)
+		}
+		if _, duplicate := seen[sample.Time.UnixNano()]; duplicate {
+			return SolarDay{}, fmt.Errorf("%w: %s has two samples of %s",
+				ErrSolarDayUnusable, date, sample.Time.In(loc))
+		}
+		seen[sample.Time.UnixNano()] = struct{}{}
+	}
+	return SolarDay{Date: date, ProductionWh: productionWh, Samples: samples}, nil
 }
 
 // SolarCopyFailure is one failed attempt to copy a day.
 type SolarCopyFailure struct {
-	GatewaySerial string
-	DayStart      time.Time
-	Time          time.Time
-	Reason        string
+	Date   Date
+	Time   time.Time
+	Reason string
 }
 
 // SolarHistoryReader is implemented by gateways that remember past production.
 // ReadSolarDay returns a day without samples only if the gateway has no data
-// for it. Any doubt about that is an error.
+// for it. Any doubt about that is an ErrSolarDayUnusable.
 type SolarHistoryReader interface {
 	ReadSolarHistory(ctx context.Context) (SolarHistory, error)
-	ReadSolarDay(ctx context.Context, history SolarHistory, day Date) (SolarDay, error)
+	ReadSolarDay(ctx context.Context, date Date, loc *time.Location) (SolarDay, error)
 }
 
-// SolarHistoryRepository stores past production per day.
+// SolarHistoryRepository stores past production per gateway and per calendar
+// day in loc.
 type SolarHistoryRepository interface {
+	// PrepareSolarArchive can be repeated.
+	PrepareSolarArchive(ctx context.Context) error
 	ReadSolarArchive(ctx context.Context, gatewaySerial string, loc *time.Location) (SolarArchive, error)
-	// StoreSolarDay replaces a day. The day counts as complete only if all of
-	// it was stored.
-	StoreSolarDay(ctx context.Context, day SolarDay) error
-	RecordSolarCopyFailure(ctx context.Context, failure SolarCopyFailure) error
+	// StoreSolarDay stores the day again if it is there already. The day counts
+	// as complete only if all of it was stored.
+	StoreSolarDay(ctx context.Context, gatewaySerial string, loc *time.Location, day SolarDay) error
+	RecordSolarCopyFailure(
+		ctx context.Context, gatewaySerial string, loc *time.Location, failure SolarCopyFailure,
+	) error
 }

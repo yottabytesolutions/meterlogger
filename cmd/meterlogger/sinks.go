@@ -103,14 +103,7 @@ func newQuestDBClient(
 	l *slog.Logger,
 	healthSrv *healthserver.Server,
 ) (*qdb.DBClient, error) {
-	client, err := qdb.NewDBClient(ctx, qdb.Config{
-		Host:           cfg.QuestDB.Host,
-		Port:           cfg.QuestDB.Port,
-		HTTPPort:       cfg.QuestDB.HTTPPort,
-		User:           cfg.QuestDB.User,
-		Password:       cfg.QuestDB.Password,
-		MaxBufferBytes: cfg.QuestDB.MaxBufferBytes,
-	}, l)
+	client, err := qdb.NewDBClient(ctx, questDBConfig(), l)
 	if err != nil {
 		return nil, err
 	}
@@ -118,6 +111,47 @@ func newQuestDBClient(
 		healthSrv.Register(client)
 	}
 	return client, nil
+}
+
+func questDBConfig() qdb.Config {
+	return qdb.Config{
+		Host:           cfg.QuestDB.Host,
+		Port:           cfg.QuestDB.Port,
+		HTTPPort:       cfg.QuestDB.HTTPPort,
+		User:           cfg.QuestDB.User,
+		Password:       cfg.QuestDB.Password,
+		MaxBufferBytes: cfg.QuestDB.MaxBufferBytes,
+	}
+}
+
+// replaceQuestDBRowsByKey runs once, before the sources start, for the tables
+// of every source of this process.
+func replaceQuestDBRowsByKey(ctx context.Context, l *slog.Logger) {
+	if cfg.QuestDB.Enabled {
+		qdb.ReplaceRowsByKey(ctx, questDBConfig(), questDBTableKeys(), l)
+	}
+}
+
+func questDBTableKeys() []qdb.TableKey {
+	tables := []struct {
+		written bool
+		keys    []qdb.TableKey
+	}{
+		{sourceEnabled(config.SourceHeat), qdb.HeatKeys(cfg.Heat.Measurement)},
+		{sourceEnabled(config.SourceGrid), qdb.GridKeys(cfg.Grid.Measurement)},
+		{sourceEnabled(config.SourceGrid) && cfg.Grid.Gas.Enabled, qdb.SubdeviceKeys(cfg.Grid.Gas.Measurement)},
+		{sourceEnabled(config.SourceGrid) && cfg.Grid.Water.Enabled, qdb.SubdeviceKeys(cfg.Grid.Water.Measurement)},
+		{sourceEnabled(config.SourceGrid) && cfg.Grid.Thermal.Enabled, qdb.SubdeviceKeys(cfg.Grid.Thermal.Measurement)},
+		{sourceEnabled(config.SourceSolar), qdb.SolarKeys(cfg.SolarSource().Measurement)},
+		{sourceEnabled(config.SourceVentilation), qdb.DucoKeys(cfg.Ventilation.MeasurementBaseName)},
+	}
+	var keys []qdb.TableKey
+	for _, table := range tables {
+		if table.written {
+			keys = append(keys, table.keys...)
+		}
+	}
+	return keys
 }
 
 // osExit is a test seam for fatal sink failures.
