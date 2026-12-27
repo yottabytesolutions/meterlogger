@@ -27,7 +27,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
         -ldflags="-s -w -X main.BuildDate=$(date -u '+%Y-%m-%dT%H:%M:%SZ') -X main.CommitSHA=${GIT_SHA}" \
         -o /out/meterlogger \
         ./cmd/meterlogger
-RUN addgroup --system apps && adduser --system --ingroup apps minion
+# Fixed ids: a mounted volume has to be owned by them.
+RUN addgroup --system --gid 102 apps && adduser --system --uid 100 --ingroup apps minion
 
 # --- Production Stage ---
 # scratch keeps Docker Scout's "no outdated/unapproved base images" policies

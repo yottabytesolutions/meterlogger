@@ -1,7 +1,9 @@
 # Example Kubernetes manifests for one MeterLogger source container (grid).
 # The deployment model is one Deployment per source. Copy the Deployment,
 # change the source label and the --source argument, and drop the serial
-# volume for network sources (solar, ventilation).
+# volume for network sources (solar, ventilation). A solar pod that sets
+# Enphase.TokenFile needs a PersistentVolumeClaim mounted at the directory of
+# that file, and securityContext.fsGroup: 102 on the pod (the gid of the image).
 apiVersion: v1
 kind: ConfigMap
 metadata:

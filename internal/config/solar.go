@@ -54,8 +54,12 @@ func (c EnphaseConfig) solarSource() SolarSource {
 		Backfill:       c.Backfill,
 		Problems: problems(
 			gatewayURL("EnvoyURL", c.EnvoyURL),
-			check{c.User == "", "User is empty"},
-			check{c.Password == "", "Password is empty"},
+			check{c.Token == "" && c.User == "", "User is empty and no Token is set"},
+			check{c.Token == "" && c.Password == "", "Password is empty and no Token is set"},
+			check{
+				c.Token != "" && c.TokenFile != "",
+				"Token and TokenFile are both set; TokenFile is not used with Token",
+			},
 			check{c.Serial == "", "Serial is empty"},
 			check{c.Measurement == "", "Measurement is empty"},
 			check{c.ScrapeInterval <= 0, "ScrapeInterval is not positive"},

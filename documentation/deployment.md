@@ -128,6 +128,7 @@ Enphase:
   EnvoyURL: http://envoy.local
   User: owner@example.com
   Password: secret
+  TokenFile: /var/lib/meterlogger/enphase-token.json
   Serial: 122308135614
   ScrapeInterval: 20s
 
@@ -188,6 +189,7 @@ services:
     restart: always
     volumes:
       - ./config.yaml:/config.yaml:ro
+      - ./state:/var/lib/meterlogger   # Enphase.TokenFile; owner must be 100:102
     ports:
       - "8083:8080"
 
@@ -210,6 +212,28 @@ services:
 
 Each container exposes its own health/metrics port. Map them to distinct host ports (8081 to 8084 above)
 or use a reverse proxy / service mesh to route by path.
+
+### Enphase token file
+
+With `Enphase.User` and `Enphase.Password`, the solar container needs a writable volume for
+`Enphase.TokenFile`. Without it every restart logs in at Enphase, and Enphase blocks an address
+that logs in too often. See [configuration.md](./configuration.md#solar-enphase).
+
+The image runs as user `minion`, uid 100, in group `apps`, gid 102. The directory must be writable
+for that user. Create it on the host before the first start:
+
+```sh
+mkdir -p state
+sudo chown 100:102 state
+sudo chmod 700 state
+```
+
+A named Docker volume does not work as is: it is created for root, and the image has no shell to
+change that. On Kubernetes, mount a PersistentVolumeClaim at the directory and set
+`securityContext.fsGroup: 102` on the pod. MeterLogger refuses to start when it cannot write to
+the directory. `meterlogger probe --source solar` reads and writes the same file.
+
+No volume is needed with `Enphase.Token`.
 
 ### Network exposure
 
@@ -288,6 +312,8 @@ Key points:
   `privileged: true` because the kubelet does not whitelist the device in the cgroup. A device
   plugin (for example `squat/generic-device-plugin`) exposes the device as an extended resource
   without privilege. Network sources (solar, ventilation) need neither.
+- **Enphase token file.** A solar pod that uses `Enphase.TokenFile` needs a writable volume, see
+  [Enphase token file](#enphase-token-file). The root filesystem is read-only in the example.
 - **Do not expose port 8080 beyond the pod network.** The health/metrics endpoints have no
   authentication. Probes and Prometheus scraping reach the pod directly; no Service is needed.
 
@@ -332,7 +358,8 @@ sudo systemctl edit meterlogger@heat
 ```
 
 The unit grants the `dialout` group for serial devices and applies standard
-hardening. The service restarts itself on failure; that is the designed
+hardening. It makes `/var/lib/meterlogger` writable for the service: put
+`Enphase.TokenFile` there. The service restarts itself on failure; that is the designed
 recovery path for lost sink connections.
 
 ## Sink containers

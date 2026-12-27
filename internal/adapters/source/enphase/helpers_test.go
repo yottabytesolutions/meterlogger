@@ -1,0 +1,192 @@
+package enphase
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+)
+
+const (
+	testUser      = "owner@example.com"
+	testPassword  = "password-s3cret"
+	testSessionID = "session-s3cret"
+	testSerial    = "122140012345"
+	testEnvoyURL  = "https://envoy.test"
+)
+
+func signedToken(t *testing.T, issuedAt, expiresAt time.Time) string {
+	t.Helper()
+	claims := jwt.RegisteredClaims{Subject: testSerial}
+	if !issuedAt.IsZero() {
+		claims.IssuedAt = jwt.NewNumericDate(issuedAt)
+	}
+	if !expiresAt.IsZero() {
+		claims.ExpiresAt = jwt.NewNumericDate(expiresAt)
+	}
+	raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("test-key"))
+	if err != nil {
+		t.Fatalf("sign test token: %v", err)
+	}
+	return raw
+}
+
+// yearToken is what Enphase gives an owner: valid for a year from now.
+func yearToken(t *testing.T) string {
+	t.Helper()
+	return signedToken(t, time.Now(), time.Now().AddDate(1, 0, 0))
+}
+
+// handlerTransport serves requests in memory. Unlike a socket it works inside
+// a synctest bubble.
+type handlerTransport struct{ handler http.Handler }
+
+func (h handlerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	recorder := httptest.NewRecorder()
+	h.handler.ServeHTTP(recorder, req)
+	return recorder.Result(), nil
+}
+
+// fakeCloud stands in for Enlighten and Entrez. Tests never reach the real
+// endpoints.
+type fakeCloud struct {
+	mu          sync.Mutex
+	logins      int
+	loginStatus int
+	loginBody   string
+	retryAfter  string
+	tokenStatus int
+	issue       func() string
+	lastSession sessionRequest
+	lastToken   tokenRequest
+}
+
+func (c *fakeCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r.URL.Path == "/tokens" {
+		c.serveToken(w, r)
+		return
+	}
+	c.logins++
+	if err := json.NewDecoder(r.Body).Decode(&c.lastSession); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if c.retryAfter != "" {
+		w.Header().Set("Retry-After", c.retryAfter)
+	}
+	if c.loginStatus != 0 && c.loginStatus != http.StatusOK {
+		w.WriteHeader(c.loginStatus)
+		_, _ = io.WriteString(w, "<html>"+testSessionID+"</html>")
+		return
+	}
+	body := c.loginBody
+	if body == "" {
+		body = `{"session_id":"` + testSessionID + `"}`
+	}
+	_, _ = io.WriteString(w, body)
+}
+
+func (c *fakeCloud) serveToken(w http.ResponseWriter, r *http.Request) {
+	if err := json.NewDecoder(r.Body).Decode(&c.lastToken); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if c.tokenStatus != 0 && c.tokenStatus != http.StatusOK {
+		w.WriteHeader(c.tokenStatus)
+		_, _ = io.WriteString(w, c.issue())
+		return
+	}
+	_, _ = io.WriteString(w, c.issue())
+}
+
+func (c *fakeCloud) set(change func(*fakeCloud)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	change(c)
+}
+
+func (c *fakeCloud) loginCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.logins
+}
+
+func (c *fakeCloud) login(logger *slog.Logger) cloudLogin {
+	return cloudLogin{ //nolint:gosec // G101: test credentials
+		http:     &http.Client{Transport: handlerTransport{c}},
+		loginURL: "https://cloud.test/login/login.json",
+		tokenURL: "https://cloud.test/tokens",
+		user:     testUser,
+		password: testPassword,
+		serial:   testSerial,
+		logger:   logger,
+	}
+}
+
+// blockedCloud answers every login the way Enphase does for a blocked address.
+func blockedCloud() *fakeCloud {
+	return &fakeCloud{loginStatus: http.StatusNotAcceptable}
+}
+
+// lockedBuffer collects log output from more than one goroutine.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *lockedBuffer) count(text string) int {
+	return strings.Count(b.String(), text)
+}
+
+func capturedLogger() (*slog.Logger, *lockedBuffer) {
+	out := &lockedBuffer{}
+	return slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: slog.LevelDebug})), out
+}
+
+func assertNoSecret(t *testing.T, where, text string, secrets ...string) {
+	t.Helper()
+	for _, secret := range append(secrets, testPassword, testSessionID) {
+		if strings.Contains(text, secret) {
+			t.Errorf("%s contains the secret %q: %s", where, secret, text)
+		}
+	}
+}
+
+// fakeTokens records what the reader reports about its token.
+type fakeTokens struct {
+	token    string
+	err      error
+	rejected []string
+	accepted int
+}
+
+func (f *fakeTokens) Token(context.Context) (string, error) { return f.token, f.err }
+
+func (f *fakeTokens) Rejected(_ context.Context, token string) {
+	f.rejected = append(f.rejected, token)
+}
+
+func (f *fakeTokens) Accepted(context.Context) { f.accepted++ }

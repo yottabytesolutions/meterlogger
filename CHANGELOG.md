@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- The Enphase reader no longer logs in at Enphase on every start and on every failed poll, which
+  made Enphase block the address (HTTP 406 on the login). A failed login is repeated after 1 minute
+  at the earliest, doubling up to 24 hours, and a `Retry-After` from Enphase is honoured. A login
+  problem no longer terminates the process: it keeps polling and `/readyz` reports the gateway as
+  unavailable.
+- A token that the Envoy rejects with HTTP 401 is replaced by a new one. It used to terminate the
+  process after five polls.
+- The token is refreshed in the last tenth of its lifetime instead of in the last hour, and a
+  failed refresh keeps the current token in use until it expires.
+- Errors of the Enphase login no longer quote the response body.
+
+### Added
+- `Enphase.TokenFile` keeps the gateway token and the login backoff across restarts. With it, a
+  restart does not log in at Enphase. Set it whenever `Enphase.User` and `Enphase.Password` are used.
+- `Enphase.Token` takes a token created at entrez.enphaseenergy.com. With it Enphase is never
+  contacted, and `Enphase.User` and `Enphase.Password` are optional.
+
 ## [1.8.1] - 2026-12-27
 
 ### Fixed

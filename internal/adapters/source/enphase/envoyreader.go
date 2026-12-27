@@ -1,48 +1,22 @@
-// Package enphase implements the Enphase Envoy solar reader. It obtains a
-// short-lived JWT from enphaseenergy.com using the configured credentials,
-// then queries the local Envoy gateway over HTTPS for production and
-// inverter inventory data. Token refresh, TLS handling, and HTTP client
-// tuning live here so the rest of the project sees only domain types.
+// Package enphase implements the Enphase Envoy solar reader. It queries the
+// local Envoy gateway over HTTPS for production and inverter inventory data,
+// with a token that is either configured or requested from enphaseenergy.com
+// and kept. Token handling, TLS handling, and HTTP client tuning live here so
+// the rest of the project sees only domain types.
 package enphase
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net"
-	"net/http"
 	"time"
-
-	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/yottabytesolutions/meterlogger/internal/domain"
 )
 
 const (
-	productionDataURL  = "%s/production.json?details=1"
-	inventoryDataURL   = "%s/inventory.json"
-	inverterDataURL    = "%s/api/v1/production/inverters"
-	deviceDataURL      = "%s/ivp/pdm/device_data"
-	httpClientTimeout  = 10 * time.Second
-	tokenRefreshBuffer = 3600 * time.Second // duration before expiry to refresh token
-
-	maxEnvoyResponseBytes = 16 << 20
-
-	// HTTP transport tuning. Envoy is a single host on the LAN, so a small pool
-	// with a long idle timeout keeps the TCP/TLS connection alive across polls
-	// and avoids re-resolving DNS and re-negotiating TLS on every read.
-	httpIdleConnTimeout     = 10 * time.Minute
-	httpMaxIdleConns        = 4
-	httpMaxIdleConnsPerHost = 4
-	httpDialTimeout         = 5 * time.Second
-	httpDialKeepAlive       = 60 * time.Second
-	httpTLSHandshakeTimeout = 5 * time.Second
-	httpExpectContinue      = 1 * time.Second
-
 	productionTypeInverters = "inverters"
 	deviceTypePCU           = "PCU"
 	deviceNamePCU           = "pcu"
@@ -57,68 +31,64 @@ const (
 // Config holds the connection parameters for an Enphase Envoy gateway.
 type Config struct {
 	EnvoyURL string
-	User     string
-	Password string
 	Serial   string
 }
 
-type EnvoyReader struct {
-	cfg    Config
-	logger *slog.Logger
-	token  *jwt.Token
+// TokenSource supplies the bearer token for the gateway and learns what the
+// gateway made of it.
+type TokenSource interface {
+	Token(ctx context.Context) (string, error)
+	Rejected(ctx context.Context, token string)
+	Accepted(ctx context.Context)
 }
 
-//nolint:gochecknoglobals // shared HTTP client for local Envoy requests
-var httpClient = newEnvoyHTTPClient()
+type EnvoyReader struct {
+	serial  string
+	gateway gateway
+	tokens  TokenSource
+	logger  *slog.Logger
+}
 
-//nolint:gochecknoglobals // shared HTTP client for enphaseenergy.com cloud requests
-var cloudClient = &http.Client{Timeout: httpClientTimeout}
-
-// newEnvoyHTTPClient constructs the shared Envoy HTTP client with a tuned
-// Transport. Keeping idle connections alive across polls avoids repeated DNS
-// lookups and TLS handshakes against the Envoy device.
-func newEnvoyHTTPClient() *http.Client {
-	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
-			Timeout:   httpDialTimeout,
-			KeepAlive: httpDialKeepAlive,
-		}).DialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          httpMaxIdleConns,
-		MaxIdleConnsPerHost:   httpMaxIdleConnsPerHost,
-		IdleConnTimeout:       httpIdleConnTimeout,
-		TLSHandshakeTimeout:   httpTLSHandshakeTimeout,
-		ExpectContinueTimeout: httpExpectContinue,
-		TLSClientConfig: &tls.Config{
-			InsecureSkipVerify: true, //nolint:gosec // G402: InsecureSkipVerify required for local Enphase Envoy device
-		},
-	}
-	return &http.Client{
-		Transport: transport,
-		Timeout:   httpClientTimeout,
+func NewEnvoyReader(cfg Config, tokens TokenSource, logger *slog.Logger) *EnvoyReader {
+	return &EnvoyReader{
+		serial:  cfg.Serial,
+		gateway: newGateway(cfg.EnvoyURL, logger),
+		tokens:  tokens,
+		logger:  logger,
 	}
 }
 
 func (e *EnvoyReader) ReadSolarData(ctx context.Context) (domain.SolarData, error) {
-	if err := e.ensureToken(ctx); err != nil {
-		e.logger.ErrorContext(ctx, "Failed to get a valid token", slog.Any("error", err))
+	token, err := e.tokens.Token(ctx)
+	if err != nil {
 		return domain.SolarData{}, err
 	}
+	data, err := e.read(ctx, token)
+	if errors.Is(err, errTokenRejected) {
+		e.tokens.Rejected(ctx, token)
+		return domain.SolarData{}, fmt.Errorf("%w: %w", domain.ErrDeviceUnavailable, err)
+	}
+	if err != nil {
+		return domain.SolarData{}, err
+	}
+	e.tokens.Accepted(ctx)
+	return data, nil
+}
 
-	meterData, err := e.getMeterData(ctx)
+func (e *EnvoyReader) read(ctx context.Context, token string) (domain.SolarData, error) {
+	meterData, err := e.getMeterData(ctx, token)
 	if err != nil {
 		e.logger.ErrorContext(ctx, "Failed to get meter data", slog.Any("error", err))
 		return domain.SolarData{}, err
 	}
 
-	inventoryData, err := e.getInventoryData(ctx)
+	inventoryData, err := e.getInventoryData(ctx, token)
 	if err != nil {
 		e.logger.ErrorContext(ctx, "Failed to get inventory data", slog.Any("error", err))
 		return domain.SolarData{}, err
 	}
 
-	inverterData, err := e.getInverterData(ctx)
+	inverterData, err := e.getInverterData(ctx, token)
 	if err != nil {
 		e.logger.ErrorContext(ctx, "Failed to get inverter data", slog.Any("error", err))
 		return domain.SolarData{}, err
@@ -129,7 +99,7 @@ func (e *EnvoyReader) ReadSolarData(ctx context.Context) (domain.SolarData, erro
 	// above. A failure here (older firmware without the endpoint, or a stalled
 	// Envoy) must not take down solar collection. Log and continue with empty
 	// electrical fields.
-	deviceData, err := e.getDeviceData(ctx)
+	deviceData, err := e.getDeviceData(ctx, token)
 	if err != nil {
 		e.logger.WarnContext(ctx, "Failed to get device data, continuing without electrical fields",
 			slog.Any("error", err))
@@ -181,7 +151,7 @@ func (e *EnvoyReader) ReadSolarData(ctx context.Context) (domain.SolarData, erro
 	}
 
 	return domain.SolarData{
-		Gateway:      e.gateway(),
+		Gateway:      e.solarGateway(),
 		ReadingTime:  time.Unix(int64(inverterProductionData.ReadingTime), 0),
 		ProductionWh: inverterProductionData.WhLifetime,
 		Watt:         inverterProductionData.WNow,
@@ -190,9 +160,9 @@ func (e *EnvoyReader) ReadSolarData(ctx context.Context) (domain.SolarData, erro
 	}, nil
 }
 
-func (e *EnvoyReader) gateway() domain.SolarGateway {
+func (e *EnvoyReader) solarGateway() domain.SolarGateway {
 	return domain.SolarGateway{
-		Serial:       e.cfg.Serial,
+		Serial:       e.serial,
 		Manufacturer: "Enphase",
 		Model:        "Envoy",
 		InverterMetrics: []domain.InverterMetric{
@@ -208,41 +178,8 @@ func (e *EnvoyReader) gateway() domain.SolarGateway {
 	}
 }
 
-func (e *EnvoyReader) ensureToken(ctx context.Context) error {
-	if e.token == nil {
-		token, err := fetchToken(ctx, e.cfg)
-		if err != nil {
-			return err
-		}
-		e.token = token
-	}
-
-	return e.refreshIfExpiring(ctx)
-}
-
-func (e *EnvoyReader) refreshIfExpiring(ctx context.Context) error {
-	claims, ok := e.token.Claims.(*jwt.RegisteredClaims)
-	if !ok {
-		return nil
-	}
-	if claims.ExpiresAt != nil && !claims.ExpiresAt.Time.Before(time.Now().Add(tokenRefreshBuffer)) {
-		return nil
-	}
-	validUntil := "never"
-	if claims.ExpiresAt != nil {
-		validUntil = claims.ExpiresAt.Time.Format(time.RFC3339)
-	}
-	e.logger.InfoContext(ctx, "Token is about to expire, refreshing", slog.String("validUntil", validUntil))
-	token, err := fetchToken(ctx, e.cfg)
-	if err != nil {
-		return err
-	}
-	e.token = token
-	return nil
-}
-
-func (e *EnvoyReader) getInverterData(ctx context.Context) (*InverterData, error) {
-	rawInverterData, err := queryEnvoy(ctx, fmt.Sprintf(inverterDataURL, e.cfg.EnvoyURL), e.token.Raw, e.logger)
+func (e *EnvoyReader) getInverterData(ctx context.Context, token string) (*InverterData, error) {
+	rawInverterData, err := e.gateway.get(ctx, inverterDataPath, token)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get inverter data: %w", err)
 	}
@@ -250,8 +187,8 @@ func (e *EnvoyReader) getInverterData(ctx context.Context) (*InverterData, error
 	return unmarshalInverterData(rawInverterData)
 }
 
-func (e *EnvoyReader) getInventoryData(ctx context.Context) (*InventoryData, error) {
-	rawInventory, err := queryEnvoy(ctx, fmt.Sprintf(inventoryDataURL, e.cfg.EnvoyURL), e.token.Raw, e.logger)
+func (e *EnvoyReader) getInventoryData(ctx context.Context, token string) (*InventoryData, error) {
+	rawInventory, err := e.gateway.get(ctx, inventoryDataPath, token)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get inventory data: %w", err)
 	}
@@ -259,8 +196,8 @@ func (e *EnvoyReader) getInventoryData(ctx context.Context) (*InventoryData, err
 	return unmarshalInventoryData(rawInventory)
 }
 
-func (e *EnvoyReader) getDeviceData(ctx context.Context) (DeviceData, error) {
-	rawDeviceData, err := queryEnvoy(ctx, fmt.Sprintf(deviceDataURL, e.cfg.EnvoyURL), e.token.Raw, e.logger)
+func (e *EnvoyReader) getDeviceData(ctx context.Context, token string) (DeviceData, error) {
+	rawDeviceData, err := e.gateway.get(ctx, deviceDataPath, token)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get device data: %w", err)
 	}
@@ -268,47 +205,12 @@ func (e *EnvoyReader) getDeviceData(ctx context.Context) (DeviceData, error) {
 	return unmarshalDeviceData(rawDeviceData)
 }
 
-func (e *EnvoyReader) getMeterData(ctx context.Context) (*MeterReading, error) {
-	rawProductionData, err := queryEnvoy(ctx, fmt.Sprintf(productionDataURL, e.cfg.EnvoyURL), e.token.Raw, e.logger)
+func (e *EnvoyReader) getMeterData(ctx context.Context, token string) (*MeterReading, error) {
+	rawProductionData, err := e.gateway.get(ctx, productionDataPath, token)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get meter data: %w", err)
 	}
 	return unmarshalMeterReading(rawProductionData)
-}
-
-func queryEnvoy(ctx context.Context, url string, token string, logger *slog.Logger) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
-	}
-	req.Header.Add("Authorization", "Bearer "+token)
-
-	response, err := httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("%w: failed to send request: %w", domain.ErrDeviceUnavailable, err)
-	}
-	defer func() {
-		if closeErr := response.Body.Close(); closeErr != nil {
-			logger.ErrorContext(ctx, "Failed to close response body", slog.Any("error", closeErr))
-		}
-	}()
-
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxEnvoyResponseBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("%w: failed to read response body: %w", domain.ErrDeviceUnavailable, err)
-	}
-	if len(body) > maxEnvoyResponseBytes {
-		return nil, fmt.Errorf("response exceeds %d bytes", maxEnvoyResponseBytes)
-	}
-
-	if response.StatusCode >= http.StatusInternalServerError {
-		return nil, fmt.Errorf("%w: status %s", domain.ErrDeviceUnavailable, response.Status)
-	}
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status code. got=%d, want=%d", response.StatusCode, http.StatusOK)
-	}
-
-	return body, nil
 }
 
 func unmarshalInverterData(body []byte) (*InverterData, error) {
@@ -394,13 +296,6 @@ func applyDeviceData(inv *domain.InverterDetails, ch DeviceDataChannel) {
 	inv.WhYesterday = ch.WattHours.Yesterday
 	inv.WhWeek = ch.WattHours.Week
 	inv.WhLifetime = float64(ch.Lifetime.JoulesProduced) / joulesPerWattHour
-}
-
-func NewEnvoyReader(cfg Config, logger *slog.Logger) *EnvoyReader {
-	return &EnvoyReader{
-		cfg:    cfg,
-		logger: logger,
-	}
 }
 
 type MeterReading struct {

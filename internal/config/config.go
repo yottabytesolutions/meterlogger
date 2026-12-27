@@ -101,11 +101,16 @@ type HTTPServerConfig struct {
 // EnphaseConfig configures the Enphase Envoy solar reader. The Envoy has no
 // history to copy: Backfill exists so that validation can reject it instead of
 // ignoring the key.
+//
+// The gateway token comes from Token, or is requested with User and Password
+// and kept in TokenFile.
 type EnphaseConfig struct {
 	Enabled        bool
 	Measurement    string
 	User           string
 	Password       string
+	Token          string
+	TokenFile      string
 	Serial         string
 	EnvoyURL       string
 	ScrapeInterval time.Duration

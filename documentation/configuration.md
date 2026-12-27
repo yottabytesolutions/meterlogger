@@ -280,6 +280,8 @@ Enphase:
   EnvoyURL: https://192.168.1.100
   User: owner@example.com
   Password: secret
+  TokenFile: /var/lib/meterlogger/enphase-token.json  # keeps the token across restarts
+  # Token: eyJ...              # replaces User, Password and TokenFile
   Serial: 122140012345         # Envoy gateway serial number
   ScrapeInterval: 5m
 
@@ -568,15 +570,38 @@ See [data-model.md](./data-model.md#water_meter-configurable-name) for the table
 
 ### Solar (Enphase)
 
-| Key                      | Type     | Notes                                    |
-|--------------------------|----------|------------------------------------------|
-| `Enphase.Enabled`        | bool     | Set `true` to activate                   |
-| `Enphase.EnvoyURL`       | string   | Full base URL including scheme           |
-| `Enphase.User`           | string   | Enlighten cloud account email            |
-| `Enphase.Password`       | string   | Enlighten cloud account password         |
-| `Enphase.Serial`         | string   | Envoy gateway serial (printed on device) |
-| `Enphase.ScrapeInterval` | duration | 5m is a sensible default                 |
-| `Enphase.Measurement`    | string   | Table name in all enabled sinks          |
+| Key                      | Type     | Notes                                                             |
+|--------------------------|----------|-------------------------------------------------------------------|
+| `Enphase.Enabled`        | bool     | Set `true` to activate                                            |
+| `Enphase.EnvoyURL`       | string   | Full base URL including scheme                                    |
+| `Enphase.User`           | string   | Enlighten cloud account email. Not needed with `Token`            |
+| `Enphase.Password`       | string   | Enlighten cloud account password. Not needed with `Token`         |
+| `Enphase.TokenFile`      | string   | File that keeps the requested token. Not allowed with `Token`     |
+| `Enphase.Token`          | string   | Gateway token from Entrez. Enphase is then never contacted        |
+| `Enphase.Serial`         | string   | Envoy gateway serial (printed on device)                          |
+| `Enphase.ScrapeInterval` | duration | 5m is a sensible default                                          |
+| `Enphase.Measurement`    | string   | Table name in all enabled sinks                                   |
+
+The Envoy accepts requests with a token only. There are two ways to supply it.
+
+- **`User` and `Password`.** MeterLogger logs in at Enphase and requests the token. Set
+  `TokenFile` as well. The token of an owner account is valid for a year, and the file keeps it
+  across restarts. A new token is requested when the last tenth of its lifetime starts, or when the
+  Envoy rejects it. Without `TokenFile` every restart logs in again, and a warning says so at startup.
+  Enphase blocks an address that logs in too often.
+- **`Token`.** Create a token at <https://entrez.enphaseenergy.com> and put it in the config or in
+  the `ENPHASE_TOKEN` environment variable. MeterLogger then never contacts Enphase. It warns at
+  startup when the token expires within 30 days. An expired token stops the start. A token the Envoy
+  rejects terminates the process after five polls. Replace it by hand in both cases.
+
+`TokenFile` holds the token and the login backoff as JSON, with mode `0600`. Its directory must
+exist and be writable for the user MeterLogger runs as; the start fails otherwise. The file belongs
+to one gateway: with another `Serial` it is replaced. See
+[deployment.md](./deployment.md#enphase-token-file) for the volume a container needs.
+
+A login that fails is not repeated on the next poll. The wait starts at 1 minute and doubles up to
+24 hours, and a `Retry-After` from Enphase extends it. The wait is cleared when the Envoy accepts a
+token. The process keeps running meanwhile and `/readyz` reports the solar gateway as unavailable.
 
 > **Breaking change:** an enabled solar gateway is now validated at startup. `Enphase.EnvoyURL` must
 > be an http or https URL with a host, so a bare `192.168.1.50` is rejected. `Enphase.Measurement`

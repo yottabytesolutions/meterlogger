@@ -95,32 +95,55 @@ reconnects, especially with more than one adapter attached. Use a stable path in
 
 ## Enphase Envoy authentication failures
 
-The solar source logs an error like:
+The token for the Envoy comes from Enphase's cloud service, not from the local Envoy. See
+[meter-types.md - Authentication](./meter-types.md#authentication) for the flow. A failed login
+is logged once per attempt:
 
 ```
-Failed to authenticate with Enphase API. Statuscode:401 Unauthorized. API Response:...
+level=WARN msg="enphase login failed" error="enphase login failed with HTTP 401" attempts=1 nextAttempt=...
 ```
 
-This comes from the login step against Enphase's cloud service (`enlighten.enphaseenergy.com`),
-not the local Envoy device. See [meter-types.md - Authentication](./meter-types.md#authentication)
-for the full token flow. Check, in order:
+The process keeps running and repeats the login after the time in `nextAttempt`. Check, in order:
 
 1. **`Enphase.User` / `Enphase.Password`** - these are the Enlighten cloud account credentials
    (the same login used at enlighten.enphaseenergy.com), not local Envoy credentials.
 2. **`Enphase.Serial`** - the Envoy gateway serial number, printed on the device. A mismatched
-   serial causes the token exchange (`entrez.enphaseenergy.com/tokens`) to fail even after a
-   successful login.
+   serial makes the token request at `entrez.enphaseenergy.com/tokens` fail after a successful
+   login. The log then says `enphase token request failed`.
 3. **`Enphase.EnvoyURL`** - must be reachable on the local network and include the scheme, e.g.
-   `https://192.168.1.100`. A value without `http://` or `https://` is rejected at startup. This is used for the actual data queries once a token is obtained; it
-   is not involved in authentication itself, but a wrong or unreachable URL surfaces as connection
-   errors on the subsequent `production.json` / `inventory.json` calls rather than an auth error.
+   `https://192.168.1.100`. A value without `http://` or `https://` is rejected at startup. A wrong
+   or unreachable URL shows as connection errors on the `production.json` and `inventory.json`
+   calls, not as a login error.
 
 Since the Envoy uses a self-signed certificate, TLS verification is disabled for calls to
 `EnvoyURL`. A failure at that stage is a network or URL problem, not a certificate problem.
 
-If the cloud login itself fails outright (network unreachable, DNS failure), MeterLogger cannot
-refresh the Envoy token even if the Envoy itself is reachable - the cloud round trip is required to
-obtain and periodically refresh the JWT.
+A changed password or serial takes effect at the next attempt. To try at once, stop MeterLogger,
+delete the file named in `Enphase.TokenFile` and start it again. Do this once, not in a loop.
+
+### Enphase blocks the login (HTTP 406)
+
+Enphase blocks an address or account that logs in too often. The login then answers with HTTP 406,
+or 429, and the log shows:
+
+```
+level=WARN msg="enphase login failed" error="Enphase blocks logins from this address or account (HTTP 406 on login)" attempts=3 nextAttempt=...
+level=WARN msg="solar gateway unavailable; retrying next poll" error="device unavailable: Enphase blocks logins from this address or account (HTTP 406 on login); next enphase login not before ..."
+```
+
+The second line repeats on every poll and `/readyz` reports the solar gateway as unavailable. No
+login is sent between the attempts. The wait doubles after every attempt, up to 24 hours.
+
+1. Stop the solar container, so that nothing logs in while the block is lifted.
+2. Reset the password of the Enlighten account, as Enphase support advises, and put the new
+   password in the config.
+3. Set `Enphase.TokenFile` to a file on a writable volume, so that a restart no longer logs in. Or
+   create a token at <https://entrez.enphaseenergy.com> from another network and set
+   `Enphase.Token`: MeterLogger then needs no login at all.
+4. Start the container again.
+
+Versions before this fix logged in at every start and on every failed poll, which keeps a block in
+place. Upgrade before starting the container again.
 
 ---
 

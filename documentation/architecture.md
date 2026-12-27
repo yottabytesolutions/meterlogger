@@ -68,7 +68,7 @@ flowchart TD
             kamstrup["source/kamstrup/\nKMP optical reader"]
             mc401["source/multical401/\n401/66C optical reader"]
             envoy["source/enphase/envoyreader.go\nEnphase HTTP API"]
-            token["source/enphase/token.go\nJWT management"]
+            token["source/enphase/logintokens.go\ntoken and login backoff"]
             duco["source/ducobox/ducobox.go\nDucoBox HTTP API"]
         end
         subgraph sinks["Sinks"]
@@ -131,7 +131,7 @@ flowchart LR
 
     subgraph solar["solar"]
         envoy["enphase.NewEnvoyReader()"]
-        jwt["enphase/token\nJWT management"]
+        jwt["enphase.OpenLoginTokens()\ntoken and login backoff"]
         envoy --> jwt
     end
 

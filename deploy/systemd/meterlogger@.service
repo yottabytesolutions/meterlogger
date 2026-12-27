@@ -23,6 +23,10 @@ Group=meterlogger
 # /dev/ttyUSB* on Debian-family systems. Harmless for HTTP sources.
 SupplementaryGroups=dialout
 
+# /var/lib/meterlogger, the only writable path. Enphase.TokenFile goes here.
+StateDirectory=meterlogger
+StateDirectoryMode=0700
+
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
