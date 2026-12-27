@@ -19,4 +19,8 @@
 //
 // The QuestDB tests use QUESTDB_HOST, QUESTDB_PORT (ILP) and
 // QUESTDB_HTTP_PORT.
+//
+// compose.yaml starts all databases:
+//
+//	docker compose -f integration/compose.yaml up --detach --wait
 package integration
