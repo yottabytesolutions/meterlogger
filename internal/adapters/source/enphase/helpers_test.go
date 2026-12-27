@@ -61,6 +61,8 @@ func (h handlerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 type fakeCloud struct {
 	mu          sync.Mutex
 	logins      int
+	dialErr     error
+	hang        bool
 	loginStatus int
 	loginBody   string
 	retryAfter  string
@@ -110,6 +112,25 @@ func (c *fakeCloud) serveToken(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, c.issue())
 }
 
+// RoundTrip serves a request in memory. dialErr stands for a cloud that
+// cannot be reached, hang for one that accepts the login and never answers.
+func (c *fakeCloud) RoundTrip(req *http.Request) (*http.Response, error) {
+	c.mu.Lock()
+	dialErr, hang := c.dialErr, c.hang
+	if hang {
+		c.logins++
+	}
+	c.mu.Unlock()
+	if dialErr != nil {
+		return nil, dialErr
+	}
+	if hang {
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	}
+	return handlerTransport{c}.RoundTrip(req)
+}
+
 func (c *fakeCloud) set(change func(*fakeCloud)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -124,7 +145,7 @@ func (c *fakeCloud) loginCount() int {
 
 func (c *fakeCloud) login(logger *slog.Logger) cloudLogin {
 	return cloudLogin{ //nolint:gosec // G101: test credentials
-		http:     &http.Client{Transport: handlerTransport{c}},
+		http:     &http.Client{Transport: c},
 		loginURL: "https://cloud.test/login/login.json",
 		tokenURL: "https://cloud.test/tokens",
 		user:     testUser,
@@ -190,3 +211,68 @@ func (f *fakeTokens) Rejected(_ context.Context, token string) {
 }
 
 func (f *fakeTokens) Accepted(context.Context) { f.accepted++ }
+
+// memoryState is a token file that lives in memory. It can refuse to save
+// from a given save on.
+type memoryState struct {
+	mu       sync.Mutex
+	state    tokenState
+	saves    int
+	failFrom int
+	err      error
+}
+
+func (m *memoryState) Load() (tokenState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.state, nil
+}
+
+func (m *memoryState) Save(state tokenState) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.saves++
+	if m.failFrom != 0 && m.saves >= m.failFrom {
+		return m.err
+	}
+	m.state = state
+	return nil
+}
+
+func (m *memoryState) failNextSaves(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.failFrom, m.err = m.saves+1, err
+}
+
+func (m *memoryState) stored() tokenState {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.state
+}
+
+// fakeEnvoy answers like a gateway with one inverter channel, for the tokens
+// that accept lets through.
+type fakeEnvoy struct {
+	accept func(token string) bool
+}
+
+func (e fakeEnvoy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !e.accept(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	answers := map[string]string{
+		"/production.json":             `{"production":[{"type":"inverters","activeCount":1,"wNow":100}]}`,
+		"/inventory.json":              `[]`,
+		"/api/v1/production/inverters": `[]`,
+		"/ivp/pdm/device_data":         `{}`,
+	}
+	_, _ = io.WriteString(w, answers[r.URL.Path])
+}
+
+func testReader(tokens TokenSource, envoy http.Handler) *EnvoyReader {
+	reader := NewEnvoyReader(Config{EnvoyURL: testEnvoyURL, Serial: testSerial}, tokens, testLogger())
+	reader.gateway.http = &http.Client{Transport: handlerTransport{envoy}}
+	return reader
+}

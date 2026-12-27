@@ -1,10 +1,15 @@
 package enphase
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -141,5 +146,79 @@ func TestGateway_AcceptsSelfSignedTLS(t *testing.T) {
 	body, err := newGateway(server.URL, testLogger()).get(t.Context(), "/", testBearer)
 	if err != nil || string(body) != "{}" {
 		t.Errorf("get() = %q, %v, want the answer of the self-signed gateway", body, err)
+	}
+}
+
+// A redirected POST would carry the password to wherever Enphase, or
+// something in between, points.
+func TestCloudLogin_DoesNotFollowRedirects(t *testing.T) {
+	for _, status := range []int{http.StatusMovedPermanently, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				http.Redirect(w, r, "/login", status)
+			}))
+			defer server.Close()
+			login := newCloudLogin(
+				LoginConfig{User: testUser, Password: testPassword, Serial: testSerial},
+				testLogger(),
+			)
+			login.loginURL, login.tokenURL = server.URL+"/login", server.URL+"/tokens"
+
+			_, err := login.token(t.Context())
+
+			answer, ok := errors.AsType[*loginError](err)
+			if !ok || answer.status != status {
+				t.Errorf("token() error = %v, want the redirect as a failed login", err)
+			}
+			if requests != 1 {
+				t.Errorf("requests = %d, want exactly 1", requests)
+			}
+		})
+	}
+}
+
+func TestNeverConnected(t *testing.T) {
+	dial := &net.OpError{Op: dialOperation, Net: "tcp", Err: os.ErrDeadlineExceeded}
+	dns := &net.DNSError{Err: "no such host", Name: "enlighten.enphaseenergy.com", IsNotFound: true}
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"name does not resolve", dns, true},
+		{"dial refused or timed out", dial, true},
+		{"dial error from the http client", &url.Error{Op: "Post", URL: enlightenLoginURL, Err: dial}, true},
+		{"name error inside a dial", &net.OpError{Op: dialOperation, Err: dns}, true},
+		{"wrapped dial error", fmt.Errorf("send enphase login: %w", dial), true},
+		{"connection reset while reading", &net.OpError{Op: "read", Err: errors.New("connection reset")}, false},
+		{"write on an open connection", &net.OpError{Op: "write", Err: errors.New("broken pipe")}, false},
+		{"request timed out", &url.Error{Op: "Post", URL: enlightenLoginURL, Err: context.DeadlineExceeded}, false},
+		{"cancelled", context.Canceled, false},
+		{"certificate not trusted", &tls.CertificateVerificationError{Err: errors.New("unknown authority")}, false},
+		{"answer with a status", &loginError{step: stepSession, status: http.StatusNotAcceptable}, false},
+		{"unreadable answer", errors.New("enphase login answer holds no session_id"), false},
+		{"no error", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := neverConnected(tt.err); got != tt.want {
+				t.Errorf("neverConnected(%v) = %t, want %t", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCloudLogin_RefusedConnectionNeverConnected(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	login := newCloudLogin(LoginConfig{}, testLogger())
+	login.loginURL = server.URL
+	server.Close()
+
+	_, err := login.token(t.Context())
+
+	if !neverConnected(err) {
+		t.Errorf("token() error = %v, want it recognised as never connected", err)
 	}
 }

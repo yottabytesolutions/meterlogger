@@ -8,12 +8,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-const (
-	// The share of a token's lifetime that is left when a new one is requested.
-	refreshLifetimeDivisor = 10
-	// Used when the token does not say when it was issued.
-	refreshWithoutIssueTime = time.Hour
-)
+// The share of a token's lifetime that is left when a new one is requested.
+const refreshLifetimeDivisor = 10
 
 // gatewayToken is the JWT the Envoy accepts as a bearer token. The zero value
 // means there is none. A zero expiresAt means it never expires.
@@ -24,15 +20,19 @@ type gatewayToken struct {
 }
 
 // parseGatewayToken reads the claims without verifying the signature: only the
-// gateway can judge the token. The parser error is left out because it can
-// quote parts of the token.
-func parseGatewayToken(raw string) (gatewayToken, error) {
+// gateway can judge the token. obtained stands in for a missing issue time.
+// The parser error is left out because it can quote parts of the token.
+func parseGatewayToken(raw string, obtained time.Time) (gatewayToken, error) {
 	raw = strings.TrimSpace(raw)
 	var claims jwt.RegisteredClaims
 	if _, _, err := jwt.NewParser().ParseUnverified(raw, &claims); err != nil {
 		return gatewayToken{}, errors.New("token is not a readable JWT")
 	}
-	return gatewayToken{raw: raw, issuedAt: claimTime(claims.IssuedAt), expiresAt: claimTime(claims.ExpiresAt)}, nil
+	token := gatewayToken{raw: raw, issuedAt: obtained, expiresAt: claimTime(claims.ExpiresAt)}
+	if claims.IssuedAt != nil {
+		token.issuedAt = claims.IssuedAt.Time
+	}
+	return token, nil
 }
 
 func claimTime(date *jwt.NumericDate) time.Time {
@@ -50,13 +50,15 @@ func (t gatewayToken) expired(now time.Time) bool {
 	return !t.expiresAt.IsZero() && !now.Before(t.expiresAt)
 }
 
+// refreshDue is true in the last tenth of the lifetime. A token with an
+// unknown lifetime is used until it expires.
 func (t gatewayToken) refreshDue(now time.Time) bool {
 	return !t.expiresAt.IsZero() && !now.Before(t.expiresAt.Add(-t.refreshWindow()))
 }
 
 func (t gatewayToken) refreshWindow() time.Duration {
 	if t.issuedAt.IsZero() || !t.issuedAt.Before(t.expiresAt) {
-		return refreshWithoutIssueTime
+		return 0
 	}
 	return t.expiresAt.Sub(t.issuedAt) / refreshLifetimeDivisor
 }

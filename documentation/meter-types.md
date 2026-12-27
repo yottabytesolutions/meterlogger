@@ -392,8 +392,9 @@ sequenceDiagram
 ```
 
 The token is used until the last tenth of its lifetime starts, or until the Envoy answers with
-HTTP 401. Only then does the reader log in again. Enphase blocks an address that logs in too
-often, so a failed login is repeated after 1 minute at the earliest, doubling up to 24 hours. See
+HTTP 401. Only then does the reader log in again, and the old token stays in use until the login
+succeeds. Enphase blocks an address that logs in too often, so logins are at least 1 minute
+apart, doubling up to 24 hours. Redirects of the login are not followed. See
 [configuration.md](./configuration.md#solar-enphase) for the keys.
 
 The Envoy's TLS certificate is self-signed; TLS verification is disabled in the HTTP client.
@@ -424,7 +425,7 @@ sequenceDiagram
 
     loop every ScrapeInterval
         S ->> R: ReadSolarData()
-        R ->> R: ensureToken()
+        R ->> R: tokens.Token()
         R ->> Envoy: GET /production.json?details=1
         Envoy -->> R: production watts, lifetime Wh, panel count
         R ->> Envoy: GET /inventory.json

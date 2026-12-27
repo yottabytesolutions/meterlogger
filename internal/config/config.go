@@ -103,7 +103,7 @@ type HTTPServerConfig struct {
 // ignoring the key.
 //
 // The gateway token comes from Token, or is requested with User and Password
-// and kept in TokenFile.
+// and kept in TokenFile, which defaults to DefaultEnphaseTokenFile.
 type EnphaseConfig struct {
 	Enabled        bool
 	Measurement    string

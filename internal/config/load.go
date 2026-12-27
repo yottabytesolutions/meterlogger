@@ -56,6 +56,7 @@ func Load(path string, logger *slog.Logger) (Config, error) {
 	if err := viper.Unmarshal(&cfg); err != nil {
 		return Config{}, fmt.Errorf("unmarshal config: %w", err)
 	}
+	cfg.Enphase = cfg.Enphase.withDefaultTokenFile()
 	return cfg, nil
 }
 

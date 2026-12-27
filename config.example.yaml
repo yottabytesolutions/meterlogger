@@ -212,17 +212,18 @@ Grid:
 # firmware; the self-signed certificate is accepted automatically.
 #
 # The Envoy wants a token. Either let MeterLogger request it with User and
-# Password and keep it in TokenFile, or create one at
-# https://entrez.enphaseenergy.com and set Token. Set TokenFile when you use
-# User and Password: Enphase blocks an address that logs in too often.
+# Password, or create one at https://entrez.enphaseenergy.com and set Token.
+# A requested token is kept in TokenFile, so that a restart does not log in
+# again: Enphase blocks an address that logs in too often. The directory of
+# TokenFile must be writable, or MeterLogger does not start.
 Enphase:
   Enabled: false
   Measurement: solar
   EnvoyURL: https://192.168.1.100
   User: owner@example.com
   Password: secret
-  TokenFile: /var/lib/meterlogger/enphase-token.json # must be in a writable directory
-  # Token: eyJ...        # replaces User, Password and TokenFile; Enphase is never contacted
+  # TokenFile: /var/lib/meterlogger/enphase-token.json # default
+  # Token: eyJ...        # replaces User and Password; Enphase is never contacted
   Serial: 122140012345 # Envoy gateway serial number
   ScrapeInterval: 5m
 

@@ -280,7 +280,7 @@ Enphase:
   EnvoyURL: https://192.168.1.100
   User: owner@example.com
   Password: secret
-  TokenFile: /var/lib/meterlogger/enphase-token.json  # keeps the token across restarts
+  TokenFile: /var/lib/meterlogger/enphase-token.json  # default; keeps the token across restarts
   # Token: eyJ...              # replaces User, Password and TokenFile
   Serial: 122140012345         # Envoy gateway serial number
   ScrapeInterval: 5m
@@ -576,7 +576,7 @@ See [data-model.md](./data-model.md#water_meter-configurable-name) for the table
 | `Enphase.EnvoyURL`       | string   | Full base URL including scheme                                    |
 | `Enphase.User`           | string   | Enlighten cloud account email. Not needed with `Token`            |
 | `Enphase.Password`       | string   | Enlighten cloud account password. Not needed with `Token`         |
-| `Enphase.TokenFile`      | string   | File that keeps the requested token. Not allowed with `Token`     |
+| `Enphase.TokenFile`      | string   | Default `/var/lib/meterlogger/enphase-token.json`. Not with `Token` |
 | `Enphase.Token`          | string   | Gateway token from Entrez. Enphase is then never contacted        |
 | `Enphase.Serial`         | string   | Envoy gateway serial (printed on device)                          |
 | `Enphase.ScrapeInterval` | duration | 5m is a sensible default                                          |
@@ -584,24 +584,35 @@ See [data-model.md](./data-model.md#water_meter-configurable-name) for the table
 
 The Envoy accepts requests with a token only. There are two ways to supply it.
 
-- **`User` and `Password`.** MeterLogger logs in at Enphase and requests the token. Set
-  `TokenFile` as well. The token of an owner account is valid for a year, and the file keeps it
-  across restarts. A new token is requested when the last tenth of its lifetime starts, or when the
-  Envoy rejects it. Without `TokenFile` every restart logs in again, and a warning says so at startup.
-  Enphase blocks an address that logs in too often.
+- **`User` and `Password`.** MeterLogger logs in at Enphase, requests the token and keeps it in
+  `TokenFile`. The token of an owner account is valid for a year. A new one is requested when the
+  last tenth of its lifetime starts, or when the Envoy rejects it. The old token stays in use
+  until a login brings a new one.
 - **`Token`.** Create a token at <https://entrez.enphaseenergy.com> and put it in the config or in
-  the `ENPHASE_TOKEN` environment variable. MeterLogger then never contacts Enphase. It warns at
-  startup when the token expires within 30 days. An expired token stops the start. A token the Envoy
-  rejects terminates the process after five polls. Replace it by hand in both cases.
+  the `ENPHASE_TOKEN` environment variable. MeterLogger then never contacts Enphase and uses no
+  token file. It warns at startup when the token expires within 30 days. An expired token stops
+  the start, and one that expires while running terminates the process after five polls. While
+  the Envoy rejects the token, MeterLogger keeps polling and `/readyz` reports the gateway as
+  unavailable.
 
-`TokenFile` holds the token and the login backoff as JSON, with mode `0600`. Its directory must
-exist and be writable for the user MeterLogger runs as; the start fails otherwise. The file belongs
-to one gateway: with another `Serial` it is replaced. See
-[deployment.md](./deployment.md#enphase-token-file) for the volume a container needs.
+> **Breaking change:** with `User` and `Password` the token file is always used. MeterLogger
+> writes the file at startup and does not start when that fails. The Docker image and the systemd
+> unit provide `/var/lib/meterlogger`. On other hosts, create that directory for the user
+> MeterLogger runs as, or set `Enphase.TokenFile`. An existing systemd unit needs
+> `StateDirectory=meterlogger`, see [deployment.md](./deployment.md#systemd).
 
-A login that fails is not repeated on the next poll. The wait starts at 1 minute and doubles up to
-24 hours, and a `Retry-After` from Enphase extends it. The wait is cleared when the Envoy accepts a
-token. The process keeps running meanwhile and `/readyz` reports the solar gateway as unavailable.
+`TokenFile` holds the token and the login backoff as JSON, with mode `0600`. It is replaced by a
+rename, so mount its directory into a container, not the file itself. The file belongs to one
+gateway: with another `Serial` it is replaced. Processes that share the file, such as a probe next
+to the service, share the token and the backoff. See
+[deployment.md](./deployment.md#enphase-token-file) for containers.
+
+Enphase blocks an address that logs in too often, so logins are spaced. After a login the next one
+waits 1 minute, doubling with every further login up to 24 hours. A `Retry-After` from Enphase
+extends the wait. The count is cleared when the Envoy still accepts the token 24 hours after the
+last login. A login that never reached Enphase, as in an internet outage, is not counted and is
+repeated after 5 minutes. The process keeps running meanwhile. Without a usable token `/readyz`
+reports the solar gateway as unavailable.
 
 > **Breaking change:** an enabled solar gateway is now validated at startup. `Enphase.EnvoyURL` must
 > be an http or https URL with a host, so a bare `192.168.1.50` is rejected. `Enphase.Measurement`

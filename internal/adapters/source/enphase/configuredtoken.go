@@ -2,28 +2,24 @@ package enphase
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
 	"time"
 )
 
 const configuredTokenExpiryWarning = 30 * 24 * time.Hour
 
 // ConfiguredToken supplies the token from Enphase.Token. Enphase is never
-// contacted, so a token that expired or that the gateway rejects stays
-// unusable until the configuration changes. Its errors therefore do not wrap
-// domain.ErrDeviceUnavailable.
+// contacted. A rejection by the gateway changes nothing: the token is all
+// there is, and the gateway may accept it again. Only expiry is final, so
+// that error does not wrap domain.ErrDeviceUnavailable.
 type ConfiguredToken struct {
-	token gatewayToken
-
-	mu       sync.Mutex
-	rejected bool
+	token  gatewayToken
+	logger *slog.Logger
 }
 
 func NewConfiguredToken(raw string, logger *slog.Logger) (*ConfiguredToken, error) {
-	token, err := parseGatewayToken(raw)
+	token, err := parseGatewayToken(raw, time.Time{})
 	if err != nil {
 		return nil, fmt.Errorf("Enphase.Token: %w", err)
 	}
@@ -34,25 +30,18 @@ func NewConfiguredToken(raw string, logger *slog.Logger) (*ConfiguredToken, erro
 	if token.expired(now.Add(configuredTokenExpiryWarning)) {
 		logger.Warn("Enphase.Token expires soon; replace it in time", slog.String("validUntil", token.validUntil()))
 	}
-	return &ConfiguredToken{token: token}, nil
+	return &ConfiguredToken{token: token, logger: logger}, nil
 }
 
 func (c *ConfiguredToken) Token(context.Context) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.rejected {
-		return "", errors.New("the gateway rejected Enphase.Token; configure a new token")
-	}
 	if c.token.expired(time.Now()) {
 		return "", expiredConfiguredToken(c.token)
 	}
 	return c.token.raw, nil
 }
 
-func (c *ConfiguredToken) Rejected(context.Context, string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.rejected = true
+func (c *ConfiguredToken) Rejected(ctx context.Context, _ string) {
+	c.logger.WarnContext(ctx, "the gateway rejected Enphase.Token; configure a new token if this continues")
 }
 
 func (c *ConfiguredToken) Accepted(context.Context) {}

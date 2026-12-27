@@ -135,6 +135,7 @@ func TestSolar_UnusableEnphaseTokenSetupStopsTheStart(t *testing.T) {
 		wantMsg string
 	}{
 		{"token file in a missing directory", enphaseConfig(login(missingDir)), missingDir},
+		{"no token file", enphaseConfig(login("")), "set Enphase.TokenFile"},
 		{"corrupt token file", enphaseConfig(login(corrupt)), corrupt},
 		{
 			"expired configured token",

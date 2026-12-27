@@ -2,7 +2,6 @@ package enphase
 
 import (
 	"errors"
-	"net/http"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -89,35 +88,31 @@ func TestConfiguredToken_ExpiresWhileRunning(t *testing.T) {
 }
 
 // A configured token has no way to reach Enphase: the type holds no client.
-// This test shows what happens instead when the gateway rejects it.
+// A gateway that rejects it is polled again, since it may accept it later.
 func TestConfiguredToken_RejectedByTheGateway(t *testing.T) {
 	raw := yearToken(t)
-	token, err := NewConfiguredToken(raw, testLogger())
+	logger, logged := capturedLogger()
+	token, err := NewConfiguredToken(raw, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	queries := 0
-	reader := NewEnvoyReader(Config{EnvoyURL: testEnvoyURL, Serial: testSerial}, token, testLogger())
-	reader.gateway.http = &http.Client{Transport: handlerTransport{
-		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			queries++
-			if r.Host != "envoy.test" || r.Header.Get("Authorization") != "Bearer "+raw {
-				t.Errorf("unexpected request to %s", r.Host)
-			}
-			w.WriteHeader(http.StatusUnauthorized)
-		}),
-	}}
+	rejecting := true
+	reader := testReader(token, fakeEnvoy{accept: func(got string) bool { return got == raw && !rejecting }})
 
-	_, err = reader.ReadSolarData(t.Context())
-	if !errors.Is(err, domain.ErrDeviceUnavailable) || !errors.Is(err, errTokenRejected) {
-		t.Fatalf("first read: error = %v, want the rejection", err)
-	}
-	for range 3 {
+	for range 2 * 5 {
 		_, err = reader.ReadSolarData(t.Context())
-		assertPermanent(t, err, "rejected "+tokenConfigKey)
+		if !errors.Is(err, domain.ErrDeviceUnavailable) || !errors.Is(err, errTokenRejected) {
+			t.Fatalf("error = %v, want the rejection as an unavailable gateway", err)
+		}
 		assertNoSecret(t, "error", err.Error(), raw)
 	}
-	if queries != 1 {
-		t.Errorf("the gateway was queried %d times, want once", queries)
+	if got := logged.count("the gateway rejected " + tokenConfigKey); got != 10 {
+		t.Errorf("logged %d rejections, want 10", got)
+	}
+	assertNoSecret(t, "log", logged.String(), raw)
+
+	rejecting = false
+	if _, err = reader.ReadSolarData(t.Context()); err != nil {
+		t.Errorf("read after the gateway accepts the token again: %v", err)
 	}
 }

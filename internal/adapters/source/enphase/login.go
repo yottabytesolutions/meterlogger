@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 )
@@ -19,12 +20,15 @@ const (
 
 	maxCloudResponseBytes = 1 << 20
 
+	// dialOperation is how the net package names a failed connection attempt.
+	dialOperation = "dial"
+
 	stepSession = "login"
 	stepToken   = "token request"
 )
 
 // LoginConfig holds the Enlighten account that may request a token for one
-// gateway. TokenFile keeps the token across restarts; empty keeps it in memory.
+// gateway. TokenFile keeps the token and the login budget across restarts.
 type LoginConfig struct {
 	User      string
 	Password  string
@@ -80,7 +84,7 @@ type cloudLogin struct {
 
 func newCloudLogin(cfg LoginConfig, logger *slog.Logger) cloudLogin {
 	return cloudLogin{
-		http:     &http.Client{Timeout: httpClientTimeout},
+		http:     newCloudHTTPClient(),
 		loginURL: enlightenLoginURL,
 		tokenURL: entrezTokenURL,
 		user:     cfg.User,
@@ -88,6 +92,35 @@ func newCloudLogin(cfg LoginConfig, logger *slog.Logger) cloudLogin {
 		serial:   cfg.Serial,
 		logger:   logger,
 	}
+}
+
+// newCloudHTTPClient does not follow redirects: a 307 or 308 would send the
+// password again, possibly to another host. The dial timeout is shorter than
+// the request timeout, so that a connection that cannot be made shows as a
+// dial error.
+func newCloudHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout:       httpClientTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport: &http.Transport{
+			Proxy:               http.ProxyFromEnvironment,
+			DialContext:         (&net.Dialer{Timeout: httpDialTimeout}).DialContext,
+			ForceAttemptHTTP2:   true,
+			TLSHandshakeTimeout: httpTLSHandshakeTimeout,
+			IdleConnTimeout:     httpIdleConnTimeout,
+		},
+	}
+}
+
+// neverConnected reports whether a login failed before a connection to
+// Enphase existed: the name did not resolve, or the dial failed. Such an
+// attempt cannot have counted at Enphase.
+func neverConnected(err error) bool {
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return true
+	}
+	operation, ok := errors.AsType[*net.OpError](err)
+	return ok && operation.Op == dialOperation
 }
 
 func (c cloudLogin) token(ctx context.Context) (string, error) {

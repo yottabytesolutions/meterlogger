@@ -10,7 +10,7 @@ func TestParseGatewayToken(t *testing.T) {
 	issued := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	expires := issued.AddDate(1, 0, 0)
 
-	token, err := parseGatewayToken(" " + signedToken(t, issued, expires) + "\n")
+	token, err := parseGatewayToken(" "+signedToken(t, issued, expires)+"\n", issued.Add(time.Hour))
 	if err != nil {
 		t.Fatalf("parseGatewayToken() error: %v", err)
 	}
@@ -22,9 +22,27 @@ func TestParseGatewayToken(t *testing.T) {
 	}
 }
 
+// A token that does not say when it was issued has the lifetime that was left
+// when it was obtained. Even a short one is then not due for a refresh at once.
+func TestParseGatewayToken_ObtainedStandsInForTheIssueTime(t *testing.T) {
+	obtained := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	token, err := parseGatewayToken(signedToken(t, time.Time{}, obtained.Add(30*time.Minute)), obtained)
+
+	if err != nil || !token.issuedAt.Equal(obtained) {
+		t.Fatalf("token = %+v, %v, want it issued at %s", token.issuedAt, err, obtained)
+	}
+	if token.refreshDue(obtained) || token.refreshDue(obtained.Add(27*time.Minute-time.Second)) {
+		t.Error("refresh is due before the last tenth of 30 minutes")
+	}
+	if !token.refreshDue(obtained.Add(27 * time.Minute)) {
+		t.Error("refresh is not due in the last tenth of 30 minutes")
+	}
+}
+
 func TestParseGatewayToken_ErrorDoesNotQuoteTheToken(t *testing.T) {
 	for _, raw := range []string{"", "s3cret-value", "s3cret.value.here", "eyJhbGciOiJIUzI1NiJ9.s3cret-value.sig"} {
-		_, err := parseGatewayToken(raw)
+		_, err := parseGatewayToken(raw, time.Time{})
 		if err == nil {
 			t.Errorf("parseGatewayToken(%q): want an error", raw)
 			continue
@@ -62,19 +80,14 @@ func TestGatewayToken_Lifetime(t *testing.T) {
 			10 * time.Hour, false, true,
 		},
 		{
-			"no issue time, more than an hour left",
+			"unknown issue time, a second left",
 			gatewayToken{raw: "t", expiresAt: issued.Add(10 * time.Hour)},
-			9*time.Hour - time.Second, true, false,
-		},
-		{
-			"no issue time, an hour left",
-			gatewayToken{raw: "t", expiresAt: issued.Add(10 * time.Hour)},
-			9 * time.Hour, true, true,
+			10*time.Hour - time.Second, true, false,
 		},
 		{
 			"issue time after the expiry",
 			gatewayToken{raw: "t", issuedAt: issued.Add(20 * time.Hour), expiresAt: issued.Add(10 * time.Hour)},
-			8 * time.Hour, true, false,
+			10*time.Hour - time.Second, true, false,
 		},
 		{"no expiry", gatewayToken{raw: "t", issuedAt: issued}, 100 * 365 * 24 * time.Hour, true, false},
 	}

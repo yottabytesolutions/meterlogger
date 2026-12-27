@@ -7,14 +7,17 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 )
 
-// tokenState is what survives a restart: the token of one gateway and how
-// often a login was tried for it.
+// tokenState is what survives a restart: the token of one gateway, what the
+// gateway last made of it, and how often a login was tried.
 type tokenState struct {
-	Serial string      `json:"serial"`
-	Token  string      `json:"token"`
-	Login  loginBudget `json:"login"`
+	Serial   string      `json:"serial"`
+	Token    string      `json:"token"`
+	Obtained time.Time   `json:"obtained,omitzero"`
+	Rejected bool        `json:"rejected"`
+	Login    loginBudget `json:"login"`
 }
 
 // forSerial drops a state that belongs to another gateway.
@@ -25,33 +28,41 @@ func (s tokenState) forSerial(serial string) tokenState {
 	return s
 }
 
-type stateSaver interface {
+// sane repairs times that were stored while the clock was wrong.
+func (s tokenState) sane(now time.Time) tokenState {
+	if s.Obtained.After(now) {
+		s.Obtained = now
+	}
+	s.Login = s.Login.sane(now)
+	return s
+}
+
+// merged takes over what another process stored in the meantime: a newer
+// token, or a login that is put off for longer.
+func (s tokenState) merged(stored tokenState) tokenState {
+	if stored.Token != "" && stored.Obtained.After(s.Obtained) {
+		return stored
+	}
+	if stored.Login.NextLoginAfter.After(s.Login.NextLoginAfter) {
+		s.Login = stored.Login
+	}
+	return s
+}
+
+func (s tokenState) gatewayToken() (gatewayToken, error) {
+	if s.Token == "" {
+		return gatewayToken{}, nil
+	}
+	return parseGatewayToken(s.Token, s.Obtained)
+}
+
+type stateStore interface {
+	Load() (tokenState, error)
 	Save(state tokenState) error
 }
 
-// unsavedState keeps nothing: the state then lives as long as the process.
-type unsavedState struct{}
-
-func (unsavedState) Save(tokenState) error { return nil }
-
 type stateFile struct {
 	path string
-}
-
-// openStateFile fails when the file could not be written later, so that a
-// wrong path shows at startup and not at the first login.
-func openStateFile(path string) (stateFile, error) {
-	if info, err := os.Stat(path); err == nil && info.IsDir() {
-		return stateFile{}, fmt.Errorf("token file %s is a directory", path)
-	}
-	probe, err := os.CreateTemp(filepath.Dir(path), tempPattern(path))
-	if err != nil {
-		return stateFile{}, fmt.Errorf("token file %s cannot be written: %w", path, err)
-	}
-	if err = errors.Join(probe.Close(), os.Remove(probe.Name())); err != nil {
-		return stateFile{}, fmt.Errorf("token file %s cannot be written: %w", path, err)
-	}
-	return stateFile{path: path}, nil
 }
 
 func (f stateFile) Load() (tokenState, error) {
@@ -63,7 +74,13 @@ func (f stateFile) Load() (tokenState, error) {
 		return tokenState{}, fmt.Errorf("read token file %s: %w", f.path, err)
 	}
 	var state tokenState
+	if len(data) == 0 {
+		return state, nil
+	}
 	if err = json.Unmarshal(data, &state); err != nil {
+		return tokenState{}, fmt.Errorf("token file %s is corrupt; repair or delete it: %w", f.path, err)
+	}
+	if _, err = state.gatewayToken(); err != nil {
 		return tokenState{}, fmt.Errorf("token file %s is corrupt; repair or delete it: %w", f.path, err)
 	}
 	return state, nil
@@ -76,7 +93,7 @@ func (f stateFile) Save(state tokenState) error {
 	if err != nil {
 		return fmt.Errorf("encode token file %s: %w", f.path, err)
 	}
-	temp, err := os.CreateTemp(filepath.Dir(f.path), tempPattern(f.path))
+	temp, err := os.CreateTemp(filepath.Dir(f.path), filepath.Base(f.path)+".*.tmp")
 	if err != nil {
 		return fmt.Errorf("write token file %s: %w", f.path, err)
 	}
@@ -94,8 +111,4 @@ func writeSynced(file *os.File, data []byte) error {
 		return err
 	}
 	return file.Sync()
-}
-
-func tempPattern(path string) string {
-	return filepath.Base(path) + ".*.tmp"
 }

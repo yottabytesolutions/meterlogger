@@ -36,8 +36,8 @@ are injected at build time and appear in every log line.
 
 The Dockerfile is a two-stage build. The build stage compiles `cmd/meterlogger`
 with `-trimpath -ldflags="-s -w"`. The runtime stage is `FROM scratch` and
-contains only the meterlogger binary, CA certificates, and a non-root user
-record. Timezone data is embedded into the binary via the `time/tzdata`
+contains only the meterlogger binary, CA certificates, a non-root user
+record, and the state directory `/var/lib/meterlogger`. Timezone data is embedded into the binary via the `time/tzdata`
 import.
 
 The image refreshes Debian's CA bundle at build time and excludes all emSign
@@ -128,7 +128,6 @@ Enphase:
   EnvoyURL: http://envoy.local
   User: owner@example.com
   Password: secret
-  TokenFile: /var/lib/meterlogger/enphase-token.json
   Serial: 122308135614
   ScrapeInterval: 20s
 
@@ -189,7 +188,7 @@ services:
     restart: always
     volumes:
       - ./config.yaml:/config.yaml:ro
-      - ./state:/var/lib/meterlogger   # Enphase.TokenFile; owner must be 100:102
+      - solar-state:/var/lib/meterlogger   # Enphase token file
     ports:
       - "8083:8080"
 
@@ -201,6 +200,9 @@ services:
       - ./config.yaml:/config.yaml:ro
     ports:
       - "8084:8080"
+
+volumes:
+  solar-state:
 ```
 
 > **`device_cgroup_rules`** is the minimal alternative to `privileged: true`. It grants read/write
@@ -215,25 +217,21 @@ or use a reverse proxy / service mesh to route by path.
 
 ### Enphase token file
 
-With `Enphase.User` and `Enphase.Password`, the solar container needs a writable volume for
-`Enphase.TokenFile`. Without it every restart logs in at Enphase, and Enphase blocks an address
-that logs in too often. See [configuration.md](./configuration.md#solar-enphase).
+With `Enphase.User` and `Enphase.Password`, MeterLogger keeps the token in
+`/var/lib/meterlogger/enphase-token.json`. See [configuration.md](./configuration.md#solar-enphase).
 
-The image runs as user `minion`, uid 100, in group `apps`, gid 102. The directory must be writable
-for that user. Create it on the host before the first start:
+The image runs as user `minion`, uid 100, in group `apps`, gid 102. It contains
+`/var/lib/meterlogger`, owned by that user, and declares it as a volume. The directory is therefore
+writable without a volume, with a new named volume and with `--read-only`.
 
-```sh
-mkdir -p state
-sudo chown 100:102 state
-sudo chmod 700 state
-```
+- Mount a named volume, as `solar-state` in the example.
+  Without one, the state is lost when the container is removed, and the new container logs in again.
+- A host directory must be owned by 100:102: `sudo chown 100:102 state`.
+- Mount the directory, not the file. The file is replaced by a rename, which fails on a file mount.
+- Run `meterlogger probe --source solar` as the same user and with the same volume. A token file
+  created by root is unreadable for the service.
 
-A named Docker volume does not work as is: it is created for root, and the image has no shell to
-change that. On Kubernetes, mount a PersistentVolumeClaim at the directory and set
-`securityContext.fsGroup: 102` on the pod. MeterLogger refuses to start when it cannot write to
-the directory. `meterlogger probe --source solar` reads and writes the same file.
-
-No volume is needed with `Enphase.Token`.
+MeterLogger does not start when it cannot write the file. No volume is needed with `Enphase.Token`.
 
 ### Network exposure
 
@@ -312,8 +310,10 @@ Key points:
   `privileged: true` because the kubelet does not whitelist the device in the cgroup. A device
   plugin (for example `squat/generic-device-plugin`) exposes the device as an extended resource
   without privilege. Network sources (solar, ventilation) need neither.
-- **Enphase token file.** A solar pod that uses `Enphase.TokenFile` needs a writable volume, see
-  [Enphase token file](#enphase-token-file). The root filesystem is read-only in the example.
+- **Enphase token file.** The example mounts an `emptyDir` at `/var/lib/meterlogger` and sets
+  `fsGroup: 102`, the group of the image user. An `emptyDir` survives container restarts, not the
+  replacement of the pod: a new pod logs in at Enphase once. Use a PersistentVolumeClaim to avoid
+  that. See [Enphase token file](#enphase-token-file).
 - **Do not expose port 8080 beyond the pod network.** The health/metrics endpoints have no
   authentication. Probes and Prometheus scraping reach the pod directly; no Service is needed.
 
@@ -358,8 +358,13 @@ sudo systemctl edit meterlogger@heat
 ```
 
 The unit grants the `dialout` group for serial devices and applies standard
-hardening. It makes `/var/lib/meterlogger` writable for the service: put
-`Enphase.TokenFile` there. The service restarts itself on failure; that is the designed
+hardening. `StateDirectory=meterlogger` makes `/var/lib/meterlogger` writable
+for the service; the Enphase token file lives there.
+
+**Breaking change:** a unit installed from an earlier release lacks
+`StateDirectory=meterlogger`. Copy the unit again, or the solar instance does
+not start. Run a probe as the service user:
+`sudo -u meterlogger meterlogger probe --source solar --config /etc/meterlogger/config.yaml`. The service restarts itself on failure; that is the designed
 recovery path for lost sink connections.
 
 ## Sink containers

@@ -51,13 +51,64 @@ func TestLoginBudget(t *testing.T) {
 	if got := budget.notBefore(time.Time{}); got != budget {
 		t.Errorf("notBefore(zero) = %+v, want %+v unchanged", got, budget)
 	}
+}
 
-	proven := budget.proven()
-	if proven.Failures != 0 || !proven.NextLoginAfter.Equal(budget.NextLoginAfter) {
-		t.Errorf("proven() = %+v, want no failures and the same next login", proven)
+func TestLoginBudget_SpendRecordsTheAttempt(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	if got := (loginBudget{}).spend(now); !got.LastAttempt.Equal(now) {
+		t.Errorf("spend() = %+v, want the attempt at %s", got, now)
 	}
-	if next := proven.spend(later); !next.NextLoginAfter.Equal(later.Add(time.Minute)) {
-		t.Errorf("the backoff after an accepted token = %+v, want one minute", next)
+}
+
+func TestLoginBudget_Proven(t *testing.T) {
+	attempt := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	budget := loginBudget{Failures: 4, LastAttempt: attempt, NextLoginAfter: attempt.Add(8 * time.Minute)}
+	for wait, wantFailures := range map[time.Duration]int{
+		0: 4, time.Hour: 4, provenAfter - time.Second: 4, provenAfter: 0, 30 * provenAfter: 0,
+	} {
+		got := budget.proven(attempt.Add(wait))
+		if got.Failures != wantFailures || !got.NextLoginAfter.Equal(budget.NextLoginAfter) {
+			t.Errorf("proven() %s after the login = %+v, want %d failures and the same next login",
+				wait, got, wantFailures)
+		}
+	}
+}
+
+func TestLoginBudget_Sane(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	tenYears := now.AddDate(10, 0, 0)
+	usual := loginBudget{Failures: 3, LastAttempt: now.Add(-time.Hour), NextLoginAfter: now.Add(time.Hour)}
+	tests := []struct {
+		name   string
+		budget loginBudget
+		want   loginBudget
+	}{
+		{"unused", loginBudget{}, loginBudget{}},
+		{"usual", usual, usual},
+		{
+			"longest wait the code produces",
+			loginBudget{Failures: 1, NextLoginAfter: now.Add(maxLoginWait)},
+			loginBudget{Failures: 1, NextLoginAfter: now.Add(maxLoginWait)},
+		},
+		{
+			"clock was ten years ahead",
+			loginBudget{Failures: 2, LastAttempt: tenYears, NextLoginAfter: tenYears},
+			loginBudget{Failures: 2, LastAttempt: now, NextLoginAfter: now.Add(maxLoginWait)},
+		},
+		{"negative count", loginBudget{Failures: -7}, loginBudget{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.budget.sane(now); got != tt.want {
+				t.Errorf("sane() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMaxLoginWaitCoversEveryWait(t *testing.T) {
+	if maxLoginWait < maxLoginBackoff || maxLoginWait < unreachedWait {
+		t.Errorf("maxLoginWait = %s is shorter than a wait the code produces", maxLoginWait)
 	}
 }
 
@@ -73,8 +124,8 @@ func TestRetryAfter(t *testing.T) {
 		{"seconds", "120", now.Add(2 * time.Minute)},
 		{"negative seconds", "-5", now},
 		{"date", now.Add(time.Hour).Format(http.TimeFormat), now.Add(time.Hour)},
-		{"seconds beyond the limit", "99999999999999999", now.Add(maxRetryAfter)},
-		{"date beyond the limit", now.AddDate(5, 0, 0).Format(http.TimeFormat), now.Add(maxRetryAfter)},
+		{"seconds beyond the limit", "99999999999999999", now.Add(maxLoginWait)},
+		{"date beyond the limit", now.AddDate(5, 0, 0).Format(http.TimeFormat), now.Add(maxLoginWait)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

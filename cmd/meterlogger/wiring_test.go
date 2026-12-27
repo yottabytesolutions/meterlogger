@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -352,7 +353,14 @@ func TestValidateConfig_ExitsOnInvalid(t *testing.T) {
 	}
 }
 
+// swapSolarCfg gives the Enphase reader a token file it can open.
+func swapSolarCfg(t *testing.T) {
+	t.Helper()
+	swapCfg(t, config.Config{Enphase: config.EnphaseConfig{TokenFile: filepath.Join(t.TempDir(), "token.json")}})
+}
+
 func TestNewSolarReader_CoversEverySource(t *testing.T) {
+	swapSolarCfg(t)
 	for _, source := range (config.Config{}).SolarSources() {
 		if readers, err := newSolarReaders(source.Name, testLogger()); err != nil || readers.live == nil {
 			t.Errorf("%s: readers = %+v, error = %v", source.Name, readers, err)
@@ -364,6 +372,7 @@ func TestNewSolarReader_CoversEverySource(t *testing.T) {
 }
 
 func TestNewSolarReaders_HistoryOnlyWhereTheGatewayHasOne(t *testing.T) {
+	swapSolarCfg(t)
 	for gateway, want := range map[string]bool{config.SolarEnphase: false, config.SolarAPsystems: true} {
 		readers, err := newSolarReaders(gateway, testLogger())
 		if err != nil || (readers.history != nil) != want {

@@ -121,6 +121,9 @@ Since the Envoy uses a self-signed certificate, TLS verification is disabled for
 A changed password or serial takes effect at the next attempt. To try at once, stop MeterLogger,
 delete the file named in `Enphase.TokenFile` and start it again. Do this once, not in a loop.
 
+`enphase login not attempted: the token file is unusable` means the file could not be read or
+written, for example on a full disk. No login is sent until that is repaired.
+
 ### Enphase blocks the login (HTTP 406)
 
 Enphase blocks an address or account that logs in too often. The login then answers with HTTP 406,
@@ -132,13 +135,14 @@ level=WARN msg="solar gateway unavailable; retrying next poll" error="device una
 ```
 
 The second line repeats on every poll and `/readyz` reports the solar gateway as unavailable. No
-login is sent between the attempts. The wait doubles after every attempt, up to 24 hours.
+login is sent between the attempts. The wait doubles after every attempt, up to 24 hours. A token
+that has not expired stays in use meanwhile, so the readings continue.
 
 1. Stop the solar container, so that nothing logs in while the block is lifted.
 2. Reset the password of the Enlighten account, as Enphase support advises, and put the new
    password in the config.
-3. Set `Enphase.TokenFile` to a file on a writable volume, so that a restart no longer logs in. Or
-   create a token at <https://entrez.enphaseenergy.com> from another network and set
+3. Give the container a volume at `/var/lib/meterlogger`, so that a new container does not log in
+   again. Or create a token at <https://entrez.enphaseenergy.com> from another network and set
    `Enphase.Token`: MeterLogger then needs no login at all.
 4. Start the container again.
 
