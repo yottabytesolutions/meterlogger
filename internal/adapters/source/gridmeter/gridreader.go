@@ -291,7 +291,6 @@ func parseTelegram(message string) (domain.GridTelegram, error) {
 		values[key] = value
 	}
 
-	// Parse the timestamp
 	location, err := loadGridMeterLocation()
 	if err != nil {
 		return domain.GridTelegram{}, err

@@ -209,31 +209,3 @@ func parseMBusLegacyCapture(args []string, nextLine string, location *time.Locat
 	state.hasReading = true
 	return nil
 }
-
-// parseDSMRTimestamp parses a DSMR timestamp. A 13-char value carries a W
-// (winter, UTC+1) or S (summer, UTC+2) suffix that disambiguates the repeated
-// DST fall-back hour; a bare 12-char value (DSMR 2.2/3.0) is interpreted as
-// Europe/Amsterdam local time.
-func parseDSMRTimestamp(timestamp string, location *time.Location) (time.Time, error) {
-	switch len(timestamp) {
-	case dsmrTimestampLen:
-		return time.ParseInLocation(dsmrTimeLayout, timestamp, location)
-	case dsmrTimestampLen + 1:
-		var zone *time.Location
-		switch timestamp[dsmrTimestampLen] {
-		case 'W':
-			zone = time.FixedZone("CET", winterOffsetSeconds)
-		case 'S':
-			zone = time.FixedZone("CEST", summerOffsetSeconds)
-		default:
-			return time.Time{}, fmt.Errorf("invalid DST suffix %q", timestamp[dsmrTimestampLen])
-		}
-		parsed, err := time.ParseInLocation(dsmrTimeLayout, timestamp[:dsmrTimestampLen], zone)
-		if err != nil {
-			return time.Time{}, err
-		}
-		return parsed.In(location), nil
-	default:
-		return time.Time{}, fmt.Errorf("invalid timestamp length %d", len(timestamp))
-	}
-}

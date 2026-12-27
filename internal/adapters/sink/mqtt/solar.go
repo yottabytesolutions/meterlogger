@@ -183,41 +183,42 @@ func (w *SolarWriter) announceInverter(
 }
 
 // inverterSensors returns the sensors for the metrics the gateway provides.
-// Counters do not expire: their last value stays correct.
+// Live sensors expire. Counters do not: their last value stays correct.
 func inverterSensors(serial string, metrics []domain.InverterMetric, expiry time.Duration) []sensor {
 	available := []struct {
 		metric domain.InverterMetric
+		live   bool
 		sensor sensor
 	}{
-		{domain.MetricPower, sensor{
+		{domain.MetricPower, true, sensor{
 			field: "watts", name: "power",
 			deviceClass: classPower, stateClass: stateMeasurement, unit: unitW,
 		}},
-		{domain.MetricEnergyToday, sensor{
+		{domain.MetricEnergyToday, false, sensor{
 			field: "wh_today", name: "energy today",
 			deviceClass: classEnergy, stateClass: stateTotalIncreasing, unit: unitWh,
 		}},
-		{domain.MetricDCVoltage, sensor{
+		{domain.MetricDCVoltage, true, sensor{
 			field: "dc_voltage", name: "DC voltage",
 			deviceClass: classVoltage, stateClass: stateMeasurement, unit: unitVolt, diagnostic: true,
 		}},
-		{domain.MetricDCCurrent, sensor{
+		{domain.MetricDCCurrent, true, sensor{
 			field: "dc_current", name: "DC current",
 			deviceClass: classCurrent, stateClass: stateMeasurement, unit: unitAmpere, diagnostic: true,
 		}},
-		{domain.MetricACVoltage, sensor{
+		{domain.MetricACVoltage, true, sensor{
 			field: "ac_voltage", name: "AC voltage",
 			deviceClass: classVoltage, stateClass: stateMeasurement, unit: unitVolt, diagnostic: true,
 		}},
-		{domain.MetricACFrequency, sensor{
+		{domain.MetricACFrequency, true, sensor{
 			field: "ac_frequency", name: "AC frequency",
 			deviceClass: classFrequency, stateClass: stateMeasurement, unit: unitHertz, diagnostic: true,
 		}},
-		{domain.MetricTemperature, sensor{
+		{domain.MetricTemperature, true, sensor{
 			field: "temperature_c", name: "temperature",
 			deviceClass: classTemperature, stateClass: stateMeasurement, unit: unitCelsius, diagnostic: true,
 		}},
-		{domain.MetricSignal, sensor{
+		{domain.MetricSignal, true, sensor{
 			field: "rssi", name: "signal",
 			deviceClass: classSignal, stateClass: stateMeasurement, diagnostic: true,
 		}},
@@ -231,7 +232,7 @@ func inverterSensors(serial string, metrics []domain.InverterMetric, expiry time
 		s := a.sensor
 		s.id = "inverter_" + sanitizeID(serial) + "_" + s.field
 		s.name = "Inverter " + serial + " " + s.name
-		if s.stateClass == stateMeasurement {
+		if a.live {
 			s.expireAfter = expiry
 		}
 		sensors = append(sensors, s)
