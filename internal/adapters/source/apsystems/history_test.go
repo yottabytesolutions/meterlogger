@@ -115,6 +115,24 @@ func TestReadSolarDay(t *testing.T) {
 	}
 }
 
+// capturedDay is the answer of an ECU-3 with software V4.1, set to
+// Europe/Amsterdam, without its older samples. At the same moment its page with
+// current readings showed 2026-12-27 13:36:03 as the last report.
+const capturedDay = `{"power":[{"time":1798374363000,"each_system_power":422},{"time":1798374663000,"each_system_power":391},{"time":1798374963000,"each_system_power":239}],"today_energy":"1.83","subtitle":""}`
+
+func TestReadSolarDay_SampleTimesAreUTC(t *testing.T) {
+	loc := amsterdam(t)
+	reader := serveHistory(t, func(string, string, string) string { return capturedDay })
+	day, err := reader.ReadSolarDay(t.Context(), domain.Date{Year: 2026, Month: time.December, Day: 27}, loc)
+	if err != nil {
+		t.Fatalf("ReadSolarDay: %v", err)
+	}
+	last := day.Samples[len(day.Samples)-1]
+	if want := time.Date(2026, time.December, 27, 13, 36, 3, 0, loc); !last.Time.Equal(want) {
+		t.Errorf("last sample at %v, want %v", last.Time, want)
+	}
+}
+
 func TestReadSolarDay_StopsWhileWaiting(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
