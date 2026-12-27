@@ -81,6 +81,30 @@ func TestTDEngineMigrator_NullMaxVersionReturnsZero(t *testing.T) {
 	}
 }
 
+func TestTDEngineMigrator_NoRowReturnsZero(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	mock.ExpectExec("CREATE TABLE IF NOT EXISTS meterlogger_schema_migrations").
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery("SELECT MAX\\(version\\)").
+		WillReturnRows(sqlmock.NewRows([]string{versionColumn}))
+	mock.ExpectExec("INSERT INTO meterlogger_schema_migrations").
+		WithArgs("tdengine_heat", 1).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+
+	migration := schemastore.Migration{Version: 1, Up: func(context.Context) error { return nil }}
+	m := schemastore.NewTDEngineMigrator(db, testLogger())
+	if err = m.Migrate(t.Context(), "tdengine_heat", []schemastore.Migration{migration}); err != nil {
+		t.Errorf("Migrate: %v", err)
+	}
+	if err = mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestTDEngineMigrator_AppliesNewMigration(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {

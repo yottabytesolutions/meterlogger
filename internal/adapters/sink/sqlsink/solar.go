@@ -21,12 +21,12 @@ type SolarStore struct {
 // NewSolarStore creates and migrates a SolarStore. Version 1 creates the solar
 // and inverter tables; version 2 adds the per-panel device_data columns to the
 // inverter table; version 3 puts the natural key on it, if
-// the dialect supports that.
+// it does not have that from the start.
 func NewSolarStore(ctx context.Context, db *DB, table string, logger *slog.Logger) (*SolarStore, error) {
 	inverters := solarInverterTable(table)
 	tables := []migrationTable{
 		{name: table, columns: solarColumns()},
-		{name: inverters.name, columns: solarInverterColumnsV1()},
+		{name: inverters.name, columns: solarInverterColumnsV1(), device: colInverterSerial},
 	}
 	upgrades := []schemastore.Migration{addColumnsMigration(
 		db.dialect, db.db, solarInverterVersion,

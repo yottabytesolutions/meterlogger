@@ -247,6 +247,43 @@ func TestMigrationComponentKeys(t *testing.T) {
 	}
 }
 
+func TestTDEngine_DeviceIsPartOfTheKey(t *testing.T) {
+	const nodeKey = "`node_id` INT"
+	keys := map[string]string{
+		"m_inverters": "`inverter_serial` VARCHAR\\(255\\)",
+		"g":           "`serial_no` VARCHAR\\(64\\)",
+		"d_node":      nodeKey,
+		"d_box_node":  nodeKey,
+		"d_valve":     nodeKey,
+	}
+	db, mock := testDB(t, sqlsink.TDEngineDialect())
+	mock.MatchExpectationsInOrder(false)
+	for table, key := range keys {
+		mock.ExpectExec("CREATE TABLE IF NOT EXISTS " + table + ` \(\s+` + "`ts` TIMESTAMP,\\s+" + key + " PRIMARY KEY,").
+			WillReturnResult(sqlmock.NewResult(0, 0))
+	}
+	for _, component := range []string{"tdengine_solar_m", "tdengine_gas_g", "tdengine_duco_d"} {
+		mock.ExpectQuery("SELECT MAX").WithArgs(component).WillReturnRows(sqlmock.NewRows([]string{"v"}))
+	}
+	for range 24 { // the ledger, tables with one device, added columns, versions
+		mock.ExpectExec("meterlogger_schema_migrations|TABLE IF NOT EXISTS (m|d_box_general) |ALTER TABLE m_inverters").
+			WillReturnResult(sqlmock.NewResult(0, 0))
+	}
+	ctx := t.Context()
+	if _, err := sqlsink.NewSolarStore(ctx, db, "m", testLogger()); err != nil {
+		t.Errorf("NewSolarStore: %v", err)
+	}
+	if _, err := sqlsink.NewGasStore(ctx, db, "g", testLogger()); err != nil {
+		t.Errorf("NewGasStore: %v", err)
+	}
+	if _, err := sqlsink.NewDucoStore(ctx, db, "d", testLogger()); err != nil {
+		t.Errorf("NewDucoStore: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestNewStore_MigrationError(t *testing.T) {
 	db, mock := testDB(t, sqlsink.PostgresDialect())
 	mock.ExpectExec("CREATE TABLE IF NOT EXISTS meterlogger_schema_migrations").

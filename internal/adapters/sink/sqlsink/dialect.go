@@ -36,8 +36,12 @@ type Dialect struct {
 	quoteChar   string
 	newMigrator func(db *sql.DB, logger *slog.Logger) migrator
 	postCreate  func(ctx context.Context, db *sql.DB, table string) error
-	// addKey puts the key on a table that exists without it. Nil when the
-	// dialect does not support keyed tables; onConflict is then nil too.
+	// deviceKeyType is set for a dialect that keeps one row per timestamp, unless
+	// the table is created with a device column of this type in its key. A row
+	// with the same key then always replaces the old one.
+	deviceKeyType func(k columnKind) string
+	// addKey puts the key on a table that exists without it. Nil when
+	// deviceKeyType is set; onConflict is then nil too.
 	addKey func(ctx context.Context, d Dialect, db *sql.DB, t keyedTable) error
 	// onConflict completes an INSERT, so that it replaces the row with the same key.
 	onConflict func(d Dialect, t keyedTable) string
@@ -175,12 +179,29 @@ func MySQLDialect() Dialect {
 	}
 }
 
+// TDEngineDriver is the name under which the tdengine package registers its
+// driver.
+const TDEngineDriver = "tdengine"
+
+func tdengineDeviceKeyType(k columnKind) string {
+	switch k {
+	case kindText:
+		return "VARCHAR(255)"
+	case kindShortText:
+		return "VARCHAR(64)"
+	case kindInt:
+		return typeInt
+	case kindTimestamp, kindDouble, kindBigInt, kindBool:
+	}
+	panic(fmt.Sprintf("column kind %d cannot identify a device", k))
+}
+
 // TDEngineDialect returns the dialect for TDEngine via its REST driver.
 func TDEngineDialect() Dialect {
 	return Dialect{
 		name:        "tdengine",
 		displayName: "TDEngine",
-		driver:      "taosRestful",
+		driver:      TDEngineDriver,
 		placeholder: schemastore.QuestionPlaceholder,
 		typeName:    tdengineTypeName,
 		notNull:     false,
@@ -188,9 +209,10 @@ func TDEngineDialect() Dialect {
 		newMigrator: func(db *sql.DB, logger *slog.Logger) migrator {
 			return schemastore.NewTDEngineMigrator(db, logger)
 		},
-		postCreate: nil,
-		addKey:     nil,
-		onConflict: nil,
+		postCreate:    nil,
+		deviceKeyType: tdengineDeviceKeyType,
+		addKey:        nil,
+		onConflict:    nil,
 	}
 }
 

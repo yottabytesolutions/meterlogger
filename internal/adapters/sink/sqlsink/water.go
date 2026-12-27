@@ -18,7 +18,7 @@ type WaterStore struct {
 
 // NewWaterStore creates and migrates a WaterStore.
 func NewWaterStore(ctx context.Context, db *DB, table string, logger *slog.Logger) (*WaterStore, error) {
-	tables := []migrationTable{{name: table, columns: waterColumns()}}
+	tables := []migrationTable{{name: table, columns: waterColumns(), device: colSerialNo}}
 	if err := migrate(ctx, db, "water", table, "create water table", tables, logger); err != nil {
 		return nil, err
 	}

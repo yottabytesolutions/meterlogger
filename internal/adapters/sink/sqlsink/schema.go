@@ -28,7 +28,12 @@ type column struct {
 	notNull bool
 }
 
-const colSerialNo = "serial_no"
+// Columns that identify a device.
+const (
+	colSerialNo       = "serial_no"
+	colNodeID         = "node_id"
+	colInverterSerial = "inverter_serial"
+)
 
 // gridDemandVersion is the grid schema version that adds the Belgian peak
 // demand columns.
@@ -38,11 +43,17 @@ const gridDemandVersion = 2
 type migrationTable struct {
 	name    string
 	columns []column
+	// device is the column that tells apart the devices in one table. Empty for
+	// a table with one device.
+	device string
 }
 
-func createTableSQL(d Dialect, table string, cols []column) string {
-	defs := make([]string, len(cols))
-	for i, c := range cols {
+func createTableSQL(d Dialect, t migrationTable) string {
+	if d.deviceKeyType != nil && t.device != "" {
+		return createDeviceTableSQL(d, t)
+	}
+	defs := make([]string, len(t.columns))
+	for i, c := range t.columns {
 		def := d.quoteIdent(c.name) + " " + d.typeName(c.kind)
 		if c.notNull && d.notNull {
 			def += " NOT NULL"
@@ -50,7 +61,25 @@ func createTableSQL(d Dialect, table string, cols []column) string {
 		defs[i] = def
 	}
 	// table name comes from config, not user HTTP input.
-	return "CREATE TABLE IF NOT EXISTS " + table + " (\n    " + strings.Join(defs, ",\n    ") + "\n)"
+	return "CREATE TABLE IF NOT EXISTS " + t.name + " (\n    " + strings.Join(defs, ",\n    ") + "\n)"
+}
+
+// createDeviceTableSQL makes the timestamp and device the key of the table. The
+// device has to be the second column.
+func createDeviceTableSQL(d Dialect, t migrationTable) string {
+	defs := []string{"", ""}
+	for i, c := range t.columns {
+		name := d.quoteIdent(c.name) + " "
+		switch {
+		case i == 0:
+			defs[0] = name + d.typeName(c.kind)
+		case c.name == t.device:
+			defs[1] = name + d.deviceKeyType(c.kind) + " PRIMARY KEY"
+		default:
+			defs = append(defs, name+d.typeName(c.kind))
+		}
+	}
+	return "CREATE TABLE IF NOT EXISTS " + t.name + " (\n    " + strings.Join(defs, ",\n    ") + "\n)"
 }
 
 func insertSQL(d Dialect, table string, cols []column) string {
@@ -69,7 +98,7 @@ func createTablesMigration(d Dialect, db *sql.DB, description string, tables []m
 			Description: description,
 			Up: func(ctx context.Context) error {
 				for _, t := range tables {
-					if _, err := db.ExecContext(ctx, createTableSQL(d, t.name, t.columns)); err != nil {
+					if _, err := db.ExecContext(ctx, createTableSQL(d, t)); err != nil {
 						return err
 					}
 					if d.postCreate != nil {
@@ -235,7 +264,7 @@ func solarInverterColumnsV1() []column {
 	return []column{
 		{name: "ts", kind: kindTimestamp, notNull: true},
 		{name: "envoy_serial", kind: kindText, notNull: true},
-		{name: "inverter_serial", kind: kindText, notNull: true},
+		{name: colInverterSerial, kind: kindText, notNull: true},
 		{name: "channel_id", kind: kindInt},
 		{name: "operating", kind: kindBool},
 		{name: "communicating", kind: kindBool},
@@ -279,7 +308,7 @@ func solarInverterTable(table string) keyedTable {
 	return keyedTable{
 		name:    table + "_inverters",
 		columns: solarInverterColumns(),
-		key:     []string{"ts", "inverter_serial"},
+		key:     []string{"ts", colInverterSerial},
 	}
 }
 
@@ -306,7 +335,7 @@ func ducoBoxGeneralColumns() []column {
 func ducoNodeIdentityColumns() []column {
 	return []column{
 		{name: "ts", kind: kindTimestamp, notNull: true},
-		{name: "node_id", kind: kindInt},
+		{name: colNodeID, kind: kindInt},
 		{name: "location", kind: kindText},
 		{name: "device", kind: kindText},
 		{name: "connection_type", kind: kindText},

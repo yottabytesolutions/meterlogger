@@ -465,7 +465,10 @@ The solar inverter table has a key on `ts` and `inverter_serial`, so writing a
 report again replaces the row. The upgrade removes duplicate rows that already
 exist and, for MySQL and ClickHouse, copies the table once. ClickHouse uses
 `ReplacingMergeTree`, which removes replaced rows in the background: query the
-table with `FINAL` to never see them. TDEngine does not have this key.
+table with `FINAL` to never see them.
+
+TDEngine keeps one row per timestamp in a table. Tables shared by several devices (inverters, gas,
+water and thermal meters, ventilation nodes) therefore have the device in their key.
 
 Refer to the `internal/adapters/sink/<backend>/` package for the exact DDL used by each engine.
 

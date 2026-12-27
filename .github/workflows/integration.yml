@@ -17,9 +17,8 @@ permissions:
 jobs:
   databases:
     runs-on: ubuntu-latest
-    # TDEngine and QuestDB are deliberately absent: neither ships an official
-    # image with a service-container-friendly health check and stable wire
-    # setup, so they stay covered by unit tests only.
+    # QuestDB is deliberately absent: it has no official image with a
+    # service-container-friendly health check, so its test is for local runs.
     services:
       postgres:
         image: postgres:17
@@ -76,6 +75,16 @@ jobs:
           --health-timeout 5s
           --health-retries 12
 
+      tdengine:
+        image: tdengine/tdengine:3.3.6.13
+        ports:
+          - 6041:6041
+        options: >-
+          --health-cmd "taos -s 'SHOW DATABASES'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -84,6 +93,12 @@ jobs:
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
         with:
           go-version-file: go.mod
+
+      - name: Create the TDEngine database
+        run: >-
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors
+          --user root:taosdata --data 'CREATE DATABASE IF NOT EXISTS meterlogger'
+          http://127.0.0.1:6041/rest/sql
 
       - name: Run integration tests
         env:
@@ -107,4 +122,9 @@ jobs:
           CLICKHOUSE_USER: default
           CLICKHOUSE_PASSWORD: ''
           CLICKHOUSE_DB: meterlogger
+          TDENGINE_HOST: 127.0.0.1
+          TDENGINE_PORT: '6041'
+          TDENGINE_USER: root
+          TDENGINE_PASSWORD: taosdata
+          TDENGINE_DB: meterlogger
         run: go test -tags integration -v ./integration/...

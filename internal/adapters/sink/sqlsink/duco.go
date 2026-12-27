@@ -24,9 +24,9 @@ type DucoStore struct {
 func NewDucoStore(ctx context.Context, db *DB, base string, logger *slog.Logger) (*DucoStore, error) {
 	tables := []migrationTable{
 		{name: base + "_box_general", columns: ducoBoxGeneralColumns()},
-		{name: base + "_node", columns: ducoNodeColumns()},
-		{name: base + "_box_node", columns: ducoBoxNodeColumns()},
-		{name: base + "_valve", columns: ducoValveColumns()},
+		{name: base + "_node", columns: ducoNodeColumns(), device: colNodeID},
+		{name: base + "_box_node", columns: ducoBoxNodeColumns(), device: colNodeID},
+		{name: base + "_valve", columns: ducoValveColumns(), device: colNodeID},
 	}
 	if err := migrate(ctx, db, "duco", base, "create ventilation tables", tables, logger); err != nil {
 		return nil, err

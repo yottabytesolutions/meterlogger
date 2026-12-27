@@ -27,6 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   incomplete responses or answers with a 5xx status, for example while it restarts.
 - Inverter rows of a failed store are retried on the next poll instead of being lost. A sink that
   gets the same report again replaces the row instead of adding one, also after a restart.
+- The TDEngine sink works. It could not start on a new database, because text values were sent
+  without quotes and an empty migration ledger was treated as an error.
 
 ## [1.7.1] - 2026-11-16
 

@@ -18,7 +18,7 @@ type GasStore struct {
 
 // NewGasStore creates and migrates a GasStore.
 func NewGasStore(ctx context.Context, db *DB, table string, logger *slog.Logger) (*GasStore, error) {
-	tables := []migrationTable{{name: table, columns: gasColumns()}}
+	tables := []migrationTable{{name: table, columns: gasColumns(), device: colSerialNo}}
 	if err := migrate(ctx, db, "gas", table, "create gas table", tables, logger); err != nil {
 		return nil, err
 	}

@@ -11,8 +11,6 @@ import (
 	"net/url"
 	"strconv"
 
-	_ "github.com/taosdata/driver-go/v3/taosRestful" // TDEngine REST driver
-
 	"github.com/yottabytesolutions/meterlogger/internal/adapters/sink/sqlsink"
 )
 

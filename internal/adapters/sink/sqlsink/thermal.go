@@ -18,7 +18,7 @@ type ThermalStore struct {
 
 // NewThermalStore creates and migrates a ThermalStore.
 func NewThermalStore(ctx context.Context, db *DB, table string, logger *slog.Logger) (*ThermalStore, error) {
-	tables := []migrationTable{{name: table, columns: thermalColumns()}}
+	tables := []migrationTable{{name: table, columns: thermalColumns(), device: colSerialNo}}
 	if err := migrate(ctx, db, "thermal", table, "create thermal table", tables, logger); err != nil {
 		return nil, err
 	}

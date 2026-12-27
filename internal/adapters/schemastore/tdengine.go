@@ -3,6 +3,7 @@ package schemastore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 )
@@ -10,7 +11,7 @@ import (
 const createTDEngineMigrationsTable = `
 CREATE TABLE IF NOT EXISTS meterlogger_schema_migrations (
     ts        TIMESTAMP,
-    component NCHAR(64),
+    component VARCHAR(64) PRIMARY KEY,
     version   INT
 )`
 
@@ -46,11 +47,9 @@ func (m *TDEngineMigrator) Migrate(ctx context.Context, component string, migrat
 func (m *TDEngineMigrator) currentVersion(ctx context.Context, component string) (int, error) {
 	var v sql.NullInt32
 	q := `SELECT MAX(version) FROM meterlogger_schema_migrations WHERE component = ?`
-	if err := m.db.QueryRowContext(ctx, q, component).Scan(&v); err != nil {
+	// Without matching rows, TDEngine returns no row instead of NULL.
+	if err := m.db.QueryRowContext(ctx, q, component).Scan(&v); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
-	}
-	if !v.Valid {
-		return 0, nil
 	}
 	return int(v.Int32), nil
 }
