@@ -130,6 +130,10 @@ starts 30 days before the token expires. The log line says when the next attempt
 cause before the expiry. `Enphase.Token expires soon` means a configured token is in its last 30
 days: create a new one at <https://entrez.enphaseenergy.com> and replace it in the config.
 
+`enphase token file is locked` means another process has held the lock of the token file for over
+30 seconds, for example a probe that hangs. A token that was read before stays in use. Stop the
+other process.
+
 `the system clock is before 2026` means the host has not set its clock yet. No login is sent and
 a stored token stays in use. Fix the time synchronisation.
 
@@ -155,7 +159,7 @@ login is sent between the attempts. After a 406 or 429 the next attempt comes 6 
    `Enphase.Token`: MeterLogger then needs no login at all.
 4. Start the container again.
 
-Versions before this fix logged in at every start and on every failed poll, which keeps a block in
+Versions before 1.8.2 logged in at every start and on every failed poll, which keeps a block in
 place. Upgrade before starting the container again.
 
 ---

@@ -14,11 +14,11 @@ func TestParseGatewayToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseGatewayToken() error: %v", err)
 	}
-	if !token.issuedAt.Equal(issued) || !token.expiresAt.Equal(expires) {
-		t.Errorf("token = issued %s, expires %s, want %s and %s", token.issuedAt, token.expiresAt, issued, expires)
+	if !token.IssuedAt.Equal(issued) || !token.ExpiresAt.Equal(expires) {
+		t.Errorf("token = issued %s, expires %s, want %s and %s", token.IssuedAt, token.ExpiresAt, issued, expires)
 	}
-	if strings.TrimSpace(token.raw) != token.raw {
-		t.Errorf("raw token keeps surrounding whitespace: %q", token.raw)
+	if strings.TrimSpace(token.Raw) != token.Raw {
+		t.Errorf("raw token keeps surrounding whitespace: %q", token.Raw)
 	}
 }
 
@@ -29,8 +29,8 @@ func TestParseGatewayToken_ObtainedStandsInForTheIssueTime(t *testing.T) {
 
 	token, err := parseGatewayToken(signedToken(t, time.Time{}, obtained.Add(30*time.Minute)), obtained)
 
-	if err != nil || !token.issuedAt.Equal(obtained) {
-		t.Fatalf("token = %+v, %v, want it issued at %s", token.issuedAt, err, obtained)
+	if err != nil || !token.IssuedAt.Equal(obtained) {
+		t.Fatalf("token = %+v, %v, want it issued at %s", token.IssuedAt, err, obtained)
 	}
 	if token.refreshDue(obtained) || token.refreshDue(obtained.Add(22*time.Minute+29*time.Second)) {
 		t.Error("refresh is due before the last quarter of 30 minutes")
@@ -64,58 +64,58 @@ func TestGatewayToken_Lifetime(t *testing.T) {
 		wantRefresh bool
 	}{
 		{"no token", gatewayToken{}, 0, false, false},
-		{"fresh", gatewayToken{raw: "t", issuedAt: issued, expiresAt: issued.Add(10 * time.Hour)}, 0, true, false},
+		{"fresh", gatewayToken{Raw: "t", IssuedAt: issued, ExpiresAt: issued.Add(10 * time.Hour)}, 0, true, false},
 		{
 			"just before the last quarter",
-			gatewayToken{raw: "t", issuedAt: issued, expiresAt: issued.Add(10 * time.Hour)},
+			gatewayToken{Raw: "t", IssuedAt: issued, ExpiresAt: issued.Add(10 * time.Hour)},
 			7*time.Hour + 30*time.Minute - time.Second, true, false,
 		},
 		{
 			"in the last quarter",
-			gatewayToken{raw: "t", issuedAt: issued, expiresAt: issued.Add(10 * time.Hour)},
+			gatewayToken{Raw: "t", IssuedAt: issued, ExpiresAt: issued.Add(10 * time.Hour)},
 			7*time.Hour + 30*time.Minute, true, true,
 		},
 		{
 			"owner token, just over 30 days left",
-			gatewayToken{raw: "t", issuedAt: issued, expiresAt: issued.Add(180 * day)},
+			gatewayToken{Raw: "t", IssuedAt: issued, ExpiresAt: issued.Add(180 * day)},
 			150*day - time.Second, true, false,
 		},
 		{
 			"owner token, 30 days left",
-			gatewayToken{raw: "t", issuedAt: issued, expiresAt: issued.Add(180 * day)},
+			gatewayToken{Raw: "t", IssuedAt: issued, ExpiresAt: issued.Add(180 * day)},
 			150 * day, true, true,
 		},
 		{
 			"year token, 30 days left",
-			gatewayToken{raw: "t", issuedAt: issued, expiresAt: issued.Add(365 * day)},
+			gatewayToken{Raw: "t", IssuedAt: issued, ExpiresAt: issued.Add(365 * day)},
 			335 * day, true, true,
 		},
 		{
 			"120 day token, just over a quarter left",
-			gatewayToken{raw: "t", issuedAt: issued, expiresAt: issued.Add(120 * day)},
+			gatewayToken{Raw: "t", IssuedAt: issued, ExpiresAt: issued.Add(120 * day)},
 			90*day - time.Second, true, false,
 		},
 		{
 			"installer token, 3 hours left",
-			gatewayToken{raw: "t", issuedAt: issued, expiresAt: issued.Add(12 * time.Hour)},
+			gatewayToken{Raw: "t", IssuedAt: issued, ExpiresAt: issued.Add(12 * time.Hour)},
 			9 * time.Hour, true, true,
 		},
 		{
 			"expired",
-			gatewayToken{raw: "t", issuedAt: issued, expiresAt: issued.Add(10 * time.Hour)},
+			gatewayToken{Raw: "t", IssuedAt: issued, ExpiresAt: issued.Add(10 * time.Hour)},
 			10 * time.Hour, false, true,
 		},
 		{
 			"unknown issue time, a second left",
-			gatewayToken{raw: "t", expiresAt: issued.Add(10 * time.Hour)},
+			gatewayToken{Raw: "t", ExpiresAt: issued.Add(10 * time.Hour)},
 			10*time.Hour - time.Second, true, false,
 		},
 		{
 			"issue time after the expiry",
-			gatewayToken{raw: "t", issuedAt: issued.Add(20 * time.Hour), expiresAt: issued.Add(10 * time.Hour)},
+			gatewayToken{Raw: "t", IssuedAt: issued.Add(20 * time.Hour), ExpiresAt: issued.Add(10 * time.Hour)},
 			10*time.Hour - time.Second, true, false,
 		},
-		{"no expiry", gatewayToken{raw: "t", issuedAt: issued}, 100 * 365 * 24 * time.Hour, true, false},
+		{"no expiry", gatewayToken{Raw: "t", IssuedAt: issued}, 100 * 365 * 24 * time.Hour, true, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -132,7 +132,7 @@ func TestGatewayToken_Lifetime(t *testing.T) {
 
 func TestGatewayToken_ValidUntil(t *testing.T) {
 	expires := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	if got := (gatewayToken{expiresAt: expires}).validUntil(); got != "2027-01-01T00:00:00Z" {
+	if got := (gatewayToken{ExpiresAt: expires}).validUntil(); got != "2027-01-01T00:00:00Z" {
 		t.Errorf("validUntil() = %q", got)
 	}
 	if got := (gatewayToken{}).validUntil(); got != "never expires" {

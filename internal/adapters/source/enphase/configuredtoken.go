@@ -48,7 +48,7 @@ func (c *ConfiguredToken) Token(ctx context.Context) (string, error) {
 		return "", expiredConfiguredToken(c.token)
 	}
 	c.warnWhenExpiring(ctx, now)
-	return c.token.raw, nil
+	return c.token.Raw, nil
 }
 
 func (c *ConfiguredToken) Rejected(ctx context.Context, _ string) {

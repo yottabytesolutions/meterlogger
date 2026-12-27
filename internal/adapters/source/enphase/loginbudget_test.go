@@ -33,7 +33,7 @@ func TestLoginBudget(t *testing.T) {
 
 	for attempt, wait := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute} {
 		budget = budget.spend(now)
-		if budget.Failures != attempt+1 || !budget.NextLoginAfter.Equal(now.Add(wait)) {
+		if budget.Attempts != attempt+1 || !budget.NextLoginAfter.Equal(now.Add(wait)) {
 			t.Fatalf("attempt %d: budget = %+v, want the next login %s later", attempt+1, budget, wait)
 		}
 		if budget.allows(now.Add(wait-time.Second)) || !budget.allows(now.Add(wait)) {
@@ -42,7 +42,7 @@ func TestLoginBudget(t *testing.T) {
 	}
 
 	later := now.Add(time.Hour)
-	if got := budget.notBefore(later); !got.NextLoginAfter.Equal(later) || got.Failures != budget.Failures {
+	if got := budget.notBefore(later); !got.NextLoginAfter.Equal(later) || got.Attempts != budget.Attempts {
 		t.Errorf("notBefore(later) = %+v, want the later time and the same count", got)
 	}
 	if got := budget.notBefore(now); got != budget {
@@ -62,7 +62,7 @@ func TestLoginBudget_SpendRecordsTheAttempt(t *testing.T) {
 
 func TestLoginBudget_Proven(t *testing.T) {
 	attempt := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
-	budget := loginBudget{Failures: 4, LastAttempt: attempt, NextLoginAfter: attempt.Add(8 * time.Minute)}
+	budget := loginBudget{Attempts: 4, LastAttempt: attempt, NextLoginAfter: attempt.Add(8 * time.Minute)}
 	tests := []struct {
 		name          string
 		lasted        time.Duration
@@ -84,7 +84,7 @@ func TestLoginBudget_Proven(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := budget.proven(attempt.Add(tt.lasted), tt.fromLastLogin, tt.refreshDue)
-			if got.Failures != tt.wantFailures || !got.NextLoginAfter.Equal(budget.NextLoginAfter) ||
+			if got.Attempts != tt.wantFailures || !got.NextLoginAfter.Equal(budget.NextLoginAfter) ||
 				!got.LastAttempt.Equal(budget.LastAttempt) {
 				t.Errorf("proven() = %+v, want %d failures and the same times", got, tt.wantFailures)
 			}
@@ -97,8 +97,8 @@ func TestLoginBudget_Blocked(t *testing.T) {
 	for failures, want := range map[int]time.Duration{
 		1: 6 * time.Hour, 2: 12 * time.Hour, 3: 24 * time.Hour, 4: 24 * time.Hour, 40: 24 * time.Hour,
 	} {
-		spent := loginBudget{Failures: failures, LastAttempt: attempt, NextLoginAfter: attempt.Add(time.Minute)}
-		if got := spent.blocked(); !got.NextLoginAfter.Equal(attempt.Add(want)) || got.Failures != failures {
+		spent := loginBudget{Attempts: failures, LastAttempt: attempt, NextLoginAfter: attempt.Add(time.Minute)}
+		if got := spent.blocked(); !got.NextLoginAfter.Equal(attempt.Add(want)) || got.Attempts != failures {
 			t.Errorf("blocked() after %d failures = %+v, want the next login %s later", failures, got, want)
 		}
 	}
@@ -106,7 +106,7 @@ func TestLoginBudget_Blocked(t *testing.T) {
 
 func TestLoginBudget_Unsent(t *testing.T) {
 	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
-	before := loginBudget{Failures: 3, LastAttempt: now.Add(-time.Hour), NextLoginAfter: now.Add(-time.Minute)}
+	before := loginBudget{Attempts: 3, LastAttempt: now.Add(-time.Hour), NextLoginAfter: now.Add(-time.Minute)}
 	want := before
 	want.NextLoginAfter = now.Add(unsentWait)
 	if got := before.unsent(now); got != want {
@@ -117,7 +117,7 @@ func TestLoginBudget_Unsent(t *testing.T) {
 func TestLoginBudget_Sane(t *testing.T) {
 	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
 	tenYears := now.AddDate(10, 0, 0)
-	usual := loginBudget{Failures: 3, LastAttempt: now.Add(-time.Hour), NextLoginAfter: now.Add(time.Hour)}
+	usual := loginBudget{Attempts: 3, LastAttempt: now.Add(-time.Hour), NextLoginAfter: now.Add(time.Hour)}
 	tests := []struct {
 		name   string
 		budget loginBudget
@@ -127,15 +127,15 @@ func TestLoginBudget_Sane(t *testing.T) {
 		{"usual", usual, usual},
 		{
 			"longest wait the code produces",
-			loginBudget{Failures: 1, NextLoginAfter: now.Add(maxLoginWait)},
-			loginBudget{Failures: 1, NextLoginAfter: now.Add(maxLoginWait)},
+			loginBudget{Attempts: 1, NextLoginAfter: now.Add(maxLoginWait)},
+			loginBudget{Attempts: 1, NextLoginAfter: now.Add(maxLoginWait)},
 		},
 		{
 			"clock was ten years ahead",
-			loginBudget{Failures: 2, LastAttempt: tenYears, NextLoginAfter: tenYears},
-			loginBudget{Failures: 2, LastAttempt: now, NextLoginAfter: now.Add(maxLoginWait)},
+			loginBudget{Attempts: 2, LastAttempt: tenYears, NextLoginAfter: tenYears},
+			loginBudget{Attempts: 2, LastAttempt: now, NextLoginAfter: now.Add(maxLoginWait)},
 		},
-		{"negative count", loginBudget{Failures: -7}, loginBudget{}},
+		{"negative count", loginBudget{Attempts: -7}, loginBudget{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

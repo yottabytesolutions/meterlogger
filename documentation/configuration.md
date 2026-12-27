@@ -596,7 +596,8 @@ The Envoy accepts requests with a token only. There are two ways to supply it.
   logged at startup and then once a day. An expired token stops
   the start, and one that expires while running terminates the process after five polls. While
   the Envoy rejects the token, MeterLogger keeps polling and `/readyz` reports the gateway as
-  unavailable.
+  unavailable. Remove `User` and `Password` when you use `Token`: a token that gets lost or emptied
+  then fails validation instead of selecting the login.
 
 > **Breaking change:** with `User` and `Password` the token file is always used. MeterLogger
 > writes the file at startup and does not start when that fails. The Docker image and the systemd
@@ -609,7 +610,9 @@ The Envoy accepts requests with a token only. There are two ways to supply it.
 rename, so mount its directory into a container, not the file itself. The file belongs to one
 gateway: with another `Serial` it is replaced. Every read and change takes a lock on
 `<TokenFile>.lock`, so processes that share the file, such as a probe next to the service, share
-the token and the waits and never log in at the same moment. See
+the token and the waits and never log in at the same moment. The directory must be on a
+filesystem that supports `flock`: a local disk and most volume types do, some network filesystems
+do not. See
 [deployment.md](./deployment.md#enphase-token-file) for containers.
 
 Enphase blocks an address that logs in too often, so logins are spaced.

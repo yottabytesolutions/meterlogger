@@ -148,7 +148,7 @@ func TestSolarService_Transient401WhileLoginsAreBlocked(t *testing.T) {
 		atPresent()
 		cloud, path := blockedCloud(), tokenFilePath(t)
 		token := yearToken(t)
-		storeState(t, path, tokenState{Serial: testSerial, Token: token, Obtained: time.Now()})
+		storeState(t, path, tokenState{Serial: testSerial, Token: heldToken(t, token), Obtained: time.Now()})
 		hiccup := time.Now().Add(3 * time.Hour)
 		reader := testReader(openTestTokens(t, cloud, path), fakeEnvoy{accept: func(got string) bool {
 			return got == token && !time.Now().Equal(hiccup)
@@ -223,7 +223,7 @@ func TestSolarService_HealthyRefreshesNeverWait(t *testing.T) {
 				store := &memoryState{}
 				tokens := openStoredTokens(t, cloud, store, testLogger())
 				reader := testReader(tokens, fakeEnvoy{accept: func(token string) bool {
-					return token == store.stored().Token
+					return token == store.stored().Token.Raw
 				}})
 
 				stored := runFor(t, reader, pollInterval, period)
@@ -232,9 +232,9 @@ func TestSolarService_HealthyRefreshesNeverWait(t *testing.T) {
 				if stored != polls {
 					t.Errorf("stored %d readings in %d polls, want one per poll", stored, polls)
 				}
-				if got := cloud.loginCount(); got != tt.wantLogins || store.stored().Login.Failures > 1 {
+				if got := cloud.loginCount(); got != tt.wantLogins || store.stored().Login.Attempts > 1 {
 					t.Errorf("logins = %d, count = %d, want %d logins that each start a new count",
-						got, store.stored().Login.Failures, tt.wantLogins)
+						got, store.stored().Login.Attempts, tt.wantLogins)
 				}
 			})
 		})
@@ -258,8 +258,8 @@ func TestSolarService_BlockedRefreshKeepsDeliveringUntilTheExpiry(t *testing.T) 
 		issued := time.Now().Add(maxRefreshWindow - lifetime)
 		token := signedToken(t, issued, issued.Add(lifetime))
 		store := &memoryState{state: tokenState{
-			Serial: testSerial, Token: token, Obtained: issued,
-			Login: loginBudget{Failures: 1, LastAttempt: issued, NextLoginAfter: issued.Add(time.Minute)},
+			Serial: testSerial, Token: heldToken(t, token), Obtained: issued,
+			Login: loginBudget{Attempts: 1, LastAttempt: issued, NextLoginAfter: issued.Add(time.Minute)},
 		}}
 		cloud := blockedCloud()
 		tokens := openStoredTokens(t, cloud, store, testLogger())

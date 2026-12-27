@@ -15,11 +15,11 @@ import (
 // tokenState is what survives a restart: the token of one gateway, what the
 // gateway last made of it, and how often a login was tried.
 type tokenState struct {
-	Serial   string      `json:"serial"`
-	Token    string      `json:"token"`
-	Obtained time.Time   `json:"obtained,omitzero"`
-	Rejected bool        `json:"rejected"`
-	Login    loginBudget `json:"login"`
+	Serial   string       `json:"serial"`
+	Token    gatewayToken `json:"token"`
+	Obtained time.Time    `json:"obtained,omitzero"`
+	Rejected bool         `json:"rejected"`
+	Login    loginBudget  `json:"login"`
 }
 
 // forSerial drops a state that belongs to another gateway.
@@ -39,29 +39,53 @@ func (s tokenState) sane(now time.Time) tokenState {
 	return s
 }
 
+func (s tokenState) loginWanted(now time.Time) bool {
+	return s.Rejected || !s.Token.usable(now) || s.Token.refreshDue(now)
+}
+
 // proven clears the login count when the last login has shown to be good.
-func (s tokenState) proven(now time.Time, token gatewayToken) tokenState {
-	fromLastLogin := s.Token != "" && !s.Rejected && s.Obtained.Equal(s.Login.LastAttempt)
-	s.Login = s.Login.proven(now, fromLastLogin, token.refreshDue(now))
+func (s tokenState) proven(now time.Time) tokenState {
+	fromLastLogin := s.Token.Raw != "" && !s.Rejected && s.Obtained.Equal(s.Login.LastAttempt)
+	s.Login = s.Login.proven(now, fromLastLogin, s.Token.refreshDue(now))
 	return s
 }
 
-func (s tokenState) gatewayToken() (gatewayToken, error) {
-	if s.Token == "" {
-		return gatewayToken{}, nil
+// rejected marks the token, unless a newer one has replaced it already. The
+// token stays in use until a login brings a new one: the gateway may accept
+// it again.
+func (s tokenState) rejected(token string) tokenState {
+	if token != "" && token == s.Token.Raw {
+		s.Rejected = true
 	}
-	return parseGatewayToken(s.Token, s.Obtained)
+	return s
 }
 
-// errTokenFile marks every failure to lock, read or write the stored state.
+// accepted clears a rejection. For a token that was not rejected it is the
+// proof that the last login was good.
+func (s tokenState) accepted(now time.Time) tokenState {
+	if s.Rejected {
+		s.Rejected = false
+		return s
+	}
+	return s.proven(now)
+}
+
+// errTokenFile marks every failure to read or write the stored state.
 var errTokenFile = errors.New("token file unusable")
+
+// errTokenFileLocked is no fault of the file or its directory: another
+// process has held the lock for longer than a login can take.
+var errTokenFileLocked = errors.New("another process holds the token file lock")
+
+// errNoTokenFile is how a storage says that nothing was stored yet.
+var errNoTokenFile = errors.New("no token file yet")
 
 const tokenFileAdvice = "set Enphase.TokenFile to a file in a directory that the user MeterLogger runs as " +
 	"can write (100:102 in the Docker image), or set Enphase.Token"
 
 func tokenFileError(err error) error {
-	if err == nil {
-		return nil
+	if err == nil || errors.Is(err, errTokenFileLocked) {
+		return err
 	}
 	return fmt.Errorf("%w: %w; %s", errTokenFile, err, tokenFileAdvice)
 }
@@ -96,9 +120,9 @@ func (s tokenStore) Update(ctx context.Context, change stateChange) error {
 }
 
 func (s tokenStore) update(change stateChange) error {
-	saved, err := s.storage.Load()
+	saved, _, err := s.load()
 	if err != nil {
-		return tokenFileError(err)
+		return err
 	}
 	checkpoint := func(state tokenState) error {
 		if saveErr := s.storage.Save(state); saveErr != nil {
@@ -115,24 +139,40 @@ func (s tokenStore) update(change stateChange) error {
 }
 
 // Check writes the state back unchanged, so that a file that cannot be
-// locked, read or replaced shows at startup.
-func (s tokenStore) Check(ctx context.Context) error {
+// locked, read or replaced shows at startup. It reports whether there was
+// no file before.
+func (s tokenStore) Check(ctx context.Context) (bool, error) {
 	unlock, err := s.storage.Lock(ctx)
 	if err != nil {
-		return tokenFileError(err)
+		return false, tokenFileError(err)
 	}
-	return errors.Join(s.rewrite(), tokenFileError(unlock()))
+	created, err := s.rewrite()
+	return created, errors.Join(err, tokenFileError(unlock()))
 }
 
-func (s tokenStore) rewrite() error {
-	state, err := s.storage.Load()
+func (s tokenStore) rewrite() (bool, error) {
+	state, created, err := s.load()
 	if err != nil {
-		return tokenFileError(err)
+		return false, err
 	}
-	return tokenFileError(s.storage.Save(state))
+	return created, tokenFileError(s.storage.Save(state))
 }
 
-const lockPollInterval = 50 * time.Millisecond
+// load returns an empty state, and true, when nothing was stored yet.
+func (s tokenStore) load() (tokenState, bool, error) {
+	state, err := s.storage.Load()
+	if errors.Is(err, errNoTokenFile) {
+		return tokenState{}, true, nil
+	}
+	return state, false, tokenFileError(err)
+}
+
+const (
+	lockPollInterval = 50 * time.Millisecond
+	// A login holds the lock for its two requests of at most 10 seconds each.
+	// A holder that takes longer hangs, and must not stop the readings.
+	lockWait = 30 * time.Second
+)
 
 type stateFile struct {
 	path string
@@ -146,17 +186,24 @@ func (f stateFile) Lock(ctx context.Context) (func() error, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open lock of token file %s: %w", f.path, err)
 	}
+	if err = awaitLock(ctx, lock); err != nil {
+		return nil, fmt.Errorf("lock token file %s: %w", f.path, errors.Join(err, lock.Close()))
+	}
+	return lock.Close, nil
+}
+
+func awaitLock(ctx context.Context, lock *os.File) error {
+	timeout := time.After(lockWait)
 	for {
-		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return lock.Close, nil
-		}
+		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if !errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, fmt.Errorf("lock token file %s: %w", f.path, errors.Join(err, lock.Close()))
+			return err
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("lock token file %s: %w", f.path, errors.Join(ctx.Err(), lock.Close()))
+			return ctx.Err()
+		case <-timeout:
+			return errTokenFileLocked
 		case <-time.After(lockPollInterval):
 		}
 	}
@@ -165,7 +212,7 @@ func (f stateFile) Lock(ctx context.Context) (func() error, error) {
 func (f stateFile) Load() (tokenState, error) {
 	data, err := os.ReadFile(f.path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return tokenState{}, nil
+		return tokenState{}, errNoTokenFile
 	}
 	if err != nil {
 		return tokenState{}, fmt.Errorf("read token file %s: %w", f.path, err)
@@ -175,9 +222,6 @@ func (f stateFile) Load() (tokenState, error) {
 		return state, nil
 	}
 	if err = json.Unmarshal(data, &state); err != nil {
-		return tokenState{}, fmt.Errorf("token file %s is corrupt; repair or delete it: %w", f.path, err)
-	}
-	if _, err = state.gatewayToken(); err != nil {
 		return tokenState{}, fmt.Errorf("token file %s is corrupt; repair or delete it: %w", f.path, err)
 	}
 	return state, nil

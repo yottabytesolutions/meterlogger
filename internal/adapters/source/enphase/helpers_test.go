@@ -42,6 +42,16 @@ func signedToken(t *testing.T, issuedAt, expiresAt time.Time) string {
 	return raw
 }
 
+// heldToken is a token as the state holds it.
+func heldToken(t *testing.T, raw string) gatewayToken {
+	t.Helper()
+	token, err := parseGatewayToken(raw, time.Time{})
+	if err != nil {
+		t.Fatalf("parse test token: %v", err)
+	}
+	return token
+}
+
 // yearToken is what Enphase gives an owner: valid for a year from now.
 func yearToken(t *testing.T) string {
 	t.Helper()

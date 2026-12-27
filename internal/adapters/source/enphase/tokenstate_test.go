@@ -15,10 +15,10 @@ func testState(t *testing.T) tokenState {
 	at := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
 	return tokenState{
 		Serial:   testSerial,
-		Token:    signedToken(t, at, at.AddDate(1, 0, 0)),
+		Token:    heldToken(t, signedToken(t, at, at.AddDate(1, 0, 0))),
 		Obtained: at,
 		Rejected: true,
-		Login:    loginBudget{Failures: 3, LastAttempt: at, NextLoginAfter: at.Add(4 * time.Minute)},
+		Login:    loginBudget{Attempts: 3, LastAttempt: at, NextLoginAfter: at.Add(4 * time.Minute)},
 	}
 }
 
@@ -27,8 +27,8 @@ func TestStateFile_RoundTrip(t *testing.T) {
 	path := filepath.Join(dir, "enphase.json")
 	file := stateFile{path: path}
 
-	if empty, err := file.Load(); err != nil || empty != (tokenState{}) {
-		t.Fatalf("Load() without a file = %+v, %v, want an empty state", empty, err)
+	if empty, err := file.Load(); !errors.Is(err, errNoTokenFile) || empty != (tokenState{}) {
+		t.Fatalf("Load() without a file = %+v, %v, want no state and errNoTokenFile", empty, err)
 	}
 	for _, state := range []tokenState{{Serial: "first"}, testState(t)} {
 		if err := file.Save(state); err != nil {
@@ -101,7 +101,7 @@ func TestTokenState_ForSerial(t *testing.T) {
 func TestTokenState_Sane(t *testing.T) {
 	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
 	tenYears := now.AddDate(10, 0, 0)
-	wrong := tokenState{Obtained: tenYears, Login: loginBudget{Failures: -1, NextLoginAfter: tenYears}}
+	wrong := tokenState{Obtained: tenYears, Login: loginBudget{Attempts: -1, NextLoginAfter: tenYears}}
 
 	got := wrong.sane(now)
 
@@ -116,15 +116,15 @@ func TestTokenState_Sane(t *testing.T) {
 
 func TestTokenState_Proven(t *testing.T) {
 	login := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
-	token := gatewayToken{raw: "t", issuedAt: login, expiresAt: login.Add(12 * time.Hour)}
+	token := gatewayToken{Raw: "t", IssuedAt: login, ExpiresAt: login.Add(12 * time.Hour)}
 	good := tokenState{
-		Serial: testSerial, Token: token.raw, Obtained: login,
-		Login: loginBudget{Failures: 3, LastAttempt: login, NextLoginAfter: login.Add(4 * time.Minute)},
+		Serial: testSerial, Token: token, Obtained: login,
+		Login: loginBudget{Attempts: 3, LastAttempt: login, NextLoginAfter: login.Add(4 * time.Minute)},
 	}
 	rejected, failedSince, empty := good, good, good
 	rejected.Rejected = true
 	failedSince.Login.LastAttempt = login.Add(time.Minute)
-	empty.Token = ""
+	empty.Token = gatewayToken{}
 	tests := []struct {
 		name         string
 		state        tokenState
@@ -140,9 +140,9 @@ func TestTokenState_Proven(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := tt.state.proven(login.Add(tt.after), token)
+			got := tt.state.proven(login.Add(tt.after))
 			want := tt.state
-			want.Login.Failures = tt.wantFailures
+			want.Login.Attempts = tt.wantFailures
 			if got != want {
 				t.Errorf("proven() = %+v, want %+v", got, want)
 			}
@@ -172,7 +172,7 @@ func TestTokenStore_UpdateSavesOnlyWhatChanged(t *testing.T) {
 		{
 			"changed",
 			func(stored tokenState, _ func(tokenState) error) (tokenState, error) {
-				stored.Token = changedToken
+				stored.Token.Raw = changedToken
 				return stored, nil
 			},
 			1, changedToken, nil,
@@ -180,7 +180,7 @@ func TestTokenStore_UpdateSavesOnlyWhatChanged(t *testing.T) {
 		{
 			"changed with an error",
 			func(stored tokenState, _ func(tokenState) error) (tokenState, error) {
-				stored.Token = changedToken
+				stored.Token.Raw = changedToken
 				return stored, failed
 			},
 			1, changedToken, failed,
@@ -188,7 +188,7 @@ func TestTokenStore_UpdateSavesOnlyWhatChanged(t *testing.T) {
 		{
 			"checkpoint, then unchanged",
 			func(stored tokenState, checkpoint func(tokenState) error) (tokenState, error) {
-				stored.Token = spentToken
+				stored.Token.Raw = spentToken
 				return stored, checkpoint(stored)
 			},
 			1, spentToken, nil,
@@ -196,9 +196,9 @@ func TestTokenStore_UpdateSavesOnlyWhatChanged(t *testing.T) {
 		{
 			"checkpoint, then changed",
 			func(stored tokenState, checkpoint func(tokenState) error) (tokenState, error) {
-				stored.Token = spentToken
+				stored.Token.Raw = spentToken
 				err := checkpoint(stored)
-				stored.Token = changedToken
+				stored.Token.Raw = changedToken
 				return stored, err
 			},
 			2, changedToken, nil,
@@ -213,9 +213,9 @@ func TestTokenStore_UpdateSavesOnlyWhatChanged(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
 				t.Errorf("Update() error = %v, want %v", err, tt.wantErr)
 			}
-			if storage.saveCount() != tt.wantSaves || storage.stored().Token != tt.wantToken {
+			if storage.saveCount() != tt.wantSaves || storage.stored().Token.Raw != tt.wantToken {
 				t.Errorf("saves = %d, stored token = %q, want %d and %q",
-					storage.saveCount(), storage.stored().Token, tt.wantSaves, tt.wantToken)
+					storage.saveCount(), storage.stored().Token.Raw, tt.wantSaves, tt.wantToken)
 			}
 		})
 	}
@@ -224,7 +224,7 @@ func TestTokenStore_UpdateSavesOnlyWhatChanged(t *testing.T) {
 func TestTokenStore_FailuresAreTokenFileErrors(t *testing.T) {
 	broken := errors.New("input/output error")
 	change := func(stored tokenState, checkpoint func(tokenState) error) (tokenState, error) {
-		stored.Token = changedToken
+		stored.Token.Raw = changedToken
 		return stored, checkpoint(stored)
 	}
 	tests := map[string]stateStorage{
@@ -235,16 +235,52 @@ func TestTokenStore_FailuresAreTokenFileErrors(t *testing.T) {
 	for name, storage := range tests {
 		t.Run(name, func(t *testing.T) {
 			store := tokenStore{storage}
-			for call, err := range map[string]error{
-				"Update": store.Update(t.Context(), change),
-				"Check":  store.Check(t.Context()),
-			} {
+			_, checkErr := store.Check(t.Context())
+			for call, err := range map[string]error{"Update": store.Update(t.Context(), change), "Check": checkErr} {
 				if !errors.Is(err, errTokenFile) || !errors.Is(err, broken) ||
 					!strings.Contains(err.Error(), tokenFileAdvice) {
 					t.Errorf("%s() error = %v, want a token file error with the cause and the advice", call, err)
 				}
 			}
 		})
+	}
+}
+
+func TestTokenStore_CheckReportsAMissingFile(t *testing.T) {
+	store := tokenStore{stateFile{path: filepath.Join(t.TempDir(), "enphase.json")}}
+	for start, want := range []bool{true, false} {
+		if created, err := store.Check(t.Context()); err != nil || created != want {
+			t.Errorf("Check() %d = %t, %v, want %t", start+1, created, err, want)
+		}
+	}
+}
+
+func TestTokenState_RejectedAndAccepted(t *testing.T) {
+	at := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	held := tokenState{
+		Token: gatewayToken{Raw: "current"}, Obtained: at,
+		Login: loginBudget{Attempts: 2, LastAttempt: at},
+	}
+	marked := held
+	marked.Rejected = true
+	proven := held
+	proven.Login.Attempts = 0
+	tests := []struct {
+		name string
+		got  tokenState
+		want tokenState
+	}{
+		{"rejection of the current token", held.rejected("current"), marked},
+		{"rejection of another token", held.rejected("older"), held},
+		{"rejection without a token", tokenState{}.rejected(""), tokenState{}},
+		{"acceptance clears the mark and proves nothing", marked.accepted(at.Add(provenAfter)), held},
+		{"acceptance after a day proves the login", held.accepted(at.Add(provenAfter)), proven},
+		{"acceptance after an hour proves nothing", held.accepted(at.Add(time.Hour)), held},
+	}
+	for _, tt := range tests {
+		if tt.got != tt.want {
+			t.Errorf("%s: state = %+v, want %+v", tt.name, tt.got, tt.want)
+		}
 	}
 }
 
@@ -300,16 +336,5 @@ func TestStateFile_EmptyFileIsAnEmptyState(t *testing.T) {
 	}
 	if state, err := (stateFile{path: path}).Load(); err != nil || state != (tokenState{}) {
 		t.Errorf("Load() = %+v, %v, want an empty state", state, err)
-	}
-}
-
-func TestStateFile_UnreadableToken(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "enphase.json")
-	if err := os.WriteFile(path, []byte(`{"token":"s3cret"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, err := stateFile{path: path}.Load()
-	if err == nil || !strings.Contains(err.Error(), path) || strings.Contains(err.Error(), "s3cret") {
-		t.Errorf("Load() error = %v, want one that names the file and not the token", err)
 	}
 }

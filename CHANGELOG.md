@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.8.2] - 2026-12-27
+
 ### Fixed
 - The Enphase reader no longer logs in at Enphase on every start and on every failed poll, which
   made Enphase block the address (HTTP 406 on the login). Logins are at least 1 minute apart,
@@ -38,7 +40,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   startup and does not start when that fails. Hosts without `/var/lib/meterlogger`, such as a bare
   binary or a systemd unit from an earlier release, must create the directory for the service
   user, add `StateDirectory=meterlogger`, or set `Enphase.TokenFile`. A container with a read-only
-  root filesystem needs a volume at `/var/lib/meterlogger`.
+  root filesystem needs a volume at `/var/lib/meterlogger`. Kubernetes needs a volume there in any
+  case: it creates a new container at every restart, so without one the token and the login waits
+  are lost each time. An `emptyDir` survives container restarts, a PersistentVolumeClaim also the
+  replacement of the pod.
 
 ## [1.8.1] - 2026-12-27
 

@@ -224,11 +224,16 @@ The image runs as user `minion`, uid 100, in group `apps`, gid 102. It contains
 `/var/lib/meterlogger`, owned by that user. A new named volume mounted there takes over that owner.
 
 - Mount a named volume, as `solar-state` in the example. Without a mount the file lives in the
-  container layer. That survives restarts, not the re-creation of the container, so every upgrade
-  costs one login.
+  container layer. That survives a restart of the same Docker container only. A re-created
+  container starts without it, so every upgrade costs one login.
+- Kubernetes creates a new container at every container restart. Without a volume the token and
+  the login waits are lost each time, and a restart loop logs in over and over. With `User` and
+  `Password` always mount a volume at `/var/lib/meterlogger`, see [Kubernetes](#kubernetes).
 - With `read_only: true` a volume at that path is required. MeterLogger does not start without it.
-- A host directory must be owned by 100:102: `sudo chown 100:102 state`. Do not override the user
-  of the container.
+- A host directory must be owned by 100:102: `sudo chown 100:102 state`. A container that runs as
+  another user needs a volume owned by that user.
+- At a start without a token file the log says `no stored Enphase token`. If that appears at every
+  start, the state directory is not persistent.
 - Mount the directory, not the file. The file is replaced by a rename, which fails on a file mount.
 - Run `meterlogger probe --source solar` as the same user and with the same volume. A token file
   created by root is unreadable for the service.

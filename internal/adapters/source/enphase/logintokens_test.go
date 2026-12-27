@@ -129,7 +129,7 @@ func TestLoginTokens_UsableTokenCostsNoWrite(t *testing.T) {
 			tokens.Rejected(t.Context(), "another-token")
 		}
 
-		if got := store.saveCount(); got != saves || store.stored().Token != token {
+		if got := store.saveCount(); got != saves || store.stored().Token.Raw != token {
 			t.Errorf("saves in 100 polls with a good token = %d, want 0", got-saves)
 		}
 	})
@@ -141,16 +141,16 @@ func TestLoginTokens_FileOfAnotherGatewayIsReplaced(t *testing.T) {
 		cloud, path := owningCloud(t), tokenFilePath(t)
 		storeState(t, path, tokenState{
 			Serial:   "999999999999",
-			Token:    yearToken(t),
+			Token:    heldToken(t, yearToken(t)),
 			Obtained: time.Now(),
-			Login:    loginBudget{Failures: 9, NextLoginAfter: time.Now().Add(time.Hour)},
+			Login:    loginBudget{Attempts: 9, NextLoginAfter: time.Now().Add(time.Hour)},
 		})
 
 		token := mustToken(t, openTestTokens(t, cloud, path))
 
 		assertLogins(t, cloud, 1)
 		stored := storedState(t, path)
-		if stored.Serial != testSerial || stored.Token != token || stored.Login.Failures != 1 {
+		if stored.Serial != testSerial || stored.Token.Raw != token || stored.Login.Attempts != 1 {
 			t.Errorf("stored state = %+v, want the new token for %s", stored, testSerial)
 		}
 	})
@@ -158,11 +158,8 @@ func TestLoginTokens_FileOfAnotherGatewayIsReplaced(t *testing.T) {
 
 func TestOpenLoginTokens_UnusableFile(t *testing.T) {
 	dir := t.TempDir()
-	corrupt, badToken := filepath.Join(dir, "corrupt.json"), filepath.Join(dir, "token.json")
-	if err := os.WriteFile(corrupt, []byte("not json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(badToken, []byte(`{"serial":"`+testSerial+`","token":"s3cret"}`), 0o600); err != nil {
+	corrupt := filepath.Join(dir, "corrupt.json")
+	if err := os.WriteFile(corrupt, []byte(`{"token":{"jwt":"s3cret"`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	readOnly := filepath.Join(dir, "readonly")
@@ -175,7 +172,6 @@ func TestOpenLoginTokens_UnusableFile(t *testing.T) {
 	}
 	tests := map[string]string{
 		"corrupt file":        corrupt,
-		"unreadable token":    badToken,
 		"path is a directory": readOnly,
 		"missing directory":   filepath.Join(dir, "missing", "enphase.json"),
 	}
@@ -227,18 +223,69 @@ func TestOpenLoginTokens_WithoutTokenFile(t *testing.T) {
 	}
 }
 
-func TestOpenLoginTokens_CreatesTheFile(t *testing.T) {
+// A state directory that is not kept, as in a Kubernetes pod without a
+// volume, shows as a start without a file every time.
+func TestOpenLoginTokens_CreatesTheFileAndSaysSo(t *testing.T) {
 	path := tokenFilePath(t)
 	cfg := LoginConfig{User: testUser, Password: testPassword, Serial: testSerial, TokenFile: path}
+	logger, logged := capturedLogger()
 
-	if _, err := OpenLoginTokens(t.Context(), cfg, testLogger()); err != nil {
-		t.Fatalf("OpenLoginTokens() error: %v", err)
+	for start, wantWarnings := range []int{1, 1, 1} {
+		if _, err := OpenLoginTokens(t.Context(), cfg, logger); err != nil {
+			t.Fatalf("OpenLoginTokens() error: %v", err)
+		}
+		if got := logged.count("level=WARN msg=\"no stored Enphase token"); got != wantWarnings {
+			t.Errorf("warnings after start %d = %d, want %d", start+1, got, wantWarnings)
+		}
 	}
 
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("token file after the start: %v, %v, want one with mode 0600", info, err)
 	}
+}
+
+// A process that hangs with the lock must not stop the readings: the token
+// that was read last is still good for the gateway.
+func TestLoginTokens_HeldLockHandsOutTheLastToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		atPresent()
+		cloud, path := owningCloud(t), tokenFilePath(t)
+		logger, logged := capturedLogger()
+		tokens := openStoredTokens(t, cloud, stateFile{path: path}, logger)
+		token := mustToken(t, tokens)
+		unlock, err := stateFile{path: path}.Lock(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		started := time.Now()
+
+		if got := mustToken(t, tokens); got != token || time.Since(started) != lockWait {
+			t.Errorf("Token() with a held lock took %s, want the last token after %s", time.Since(started), lockWait)
+		}
+		if logged.count("level=WARN msg=\"enphase token file is locked") != 1 || logged.count(logFileUnusable) != 0 {
+			t.Errorf("want one warning about the lock and no file error: %s", logged)
+		}
+		if strings.Contains(logged.String(), "Enphase.TokenFile") {
+			t.Errorf("a held lock is no reason to change the configuration: %s", logged)
+		}
+
+		fresh := openLoginTokensError(t, cloud, path)
+		if !errors.Is(fresh, errTokenFileLocked) || errors.Is(fresh, errTokenFile) {
+			t.Errorf("start with a held lock: error = %v, want the held lock", fresh)
+		}
+		if err = unlock(); err != nil {
+			t.Fatal(err)
+		}
+		mustToken(t, tokens)
+		assertLogins(t, cloud, 1)
+	})
+}
+
+func openLoginTokensError(t *testing.T, cloud *fakeCloud, path string) error {
+	t.Helper()
+	_, err := openLoginTokens(t.Context(), cloud.login(testLogger()), stateFile{path: path}, testLogger())
+	return err
 }
 
 // A state written while the clock was ten years ahead must not stop logins
@@ -250,7 +297,7 @@ func TestLoginTokens_RepairsAStateFromAWrongClock(t *testing.T) {
 		tenYears := time.Now().AddDate(10, 0, 0)
 		storeState(t, path, tokenState{
 			Serial: testSerial,
-			Login:  loginBudget{Failures: -3, LastAttempt: tenYears, NextLoginAfter: tenYears},
+			Login:  loginBudget{Attempts: -3, LastAttempt: tenYears, NextLoginAfter: tenYears},
 		})
 		tokens := openTestTokens(t, cloud, path)
 		latest := time.Now().Add(maxLoginWait)
@@ -259,7 +306,7 @@ func TestLoginTokens_RepairsAStateFromAWrongClock(t *testing.T) {
 
 		want := loginBudget{LastAttempt: time.Now(), NextLoginAfter: latest}
 		stored := storedState(t, path).Login
-		if stored.Failures != 0 || !stored.LastAttempt.Equal(want.LastAttempt) ||
+		if stored.Attempts != 0 || !stored.LastAttempt.Equal(want.LastAttempt) ||
 			!stored.NextLoginAfter.Equal(want.NextLoginAfter) {
 			t.Errorf("stored budget = %+v, want %+v", stored, want)
 		}
@@ -282,7 +329,7 @@ func TestLoginTokens_UntrustedClockKeepsTheStoredWait(t *testing.T) {
 		cloud, path := owningCloud(t), tokenFilePath(t)
 		waiting := tokenState{
 			Serial: testSerial,
-			Login:  loginBudget{Failures: 6, LastAttempt: present, NextLoginAfter: present.Add(time.Hour)},
+			Login:  loginBudget{Attempts: 6, LastAttempt: present, NextLoginAfter: present.Add(time.Hour)},
 		}
 		storeState(t, path, waiting)
 
@@ -311,19 +358,19 @@ func TestLoginTokens_UntrustedClockStillHandsOutTheStoredToken(t *testing.T) {
 		logger, logged := capturedLogger()
 		held := tokenState{
 			Serial:   testSerial,
-			Token:    signedToken(t, present, present.AddDate(1, 0, 0)),
+			Token:    heldToken(t, signedToken(t, present, present.AddDate(1, 0, 0))),
 			Obtained: present,
 			Rejected: true,
-			Login:    loginBudget{Failures: 1, LastAttempt: present, NextLoginAfter: present.Add(time.Minute)},
+			Login:    loginBudget{Attempts: 1, LastAttempt: present, NextLoginAfter: present.Add(time.Minute)},
 		}
 		storeState(t, path, held)
 		tokens := openStoredTokens(t, cloud, stateFile{path: path}, logger)
 
-		if got := mustToken(t, tokens); got != held.Token {
+		if got := mustToken(t, tokens); got != held.Token.Raw {
 			t.Error("the stored token was not handed out")
 		}
 		tokens.Accepted(t.Context())
-		tokens.Rejected(t.Context(), held.Token)
+		tokens.Rejected(t.Context(), held.Token.Raw)
 
 		if stored := storedState(t, path); stored != held {
 			t.Errorf("stored state on a wrong clock = %+v, want %+v untouched", stored, held)
@@ -435,11 +482,11 @@ func TestLoginTokens_RejectedTokenIsReplacedOnceThenBacksOff(t *testing.T) {
 		tokens.Accepted(t.Context())
 
 		tokens.Rejected(t.Context(), first)
-		if stored := storedState(t, path); stored.Token != first || !stored.Rejected {
+		if stored := storedState(t, path); stored.Token.Raw != first || !stored.Rejected {
 			t.Errorf("stored state after the rejection = %+v, want the marked token", stored)
 		}
 		second := mustToken(t, tokens)
-		if stored := storedState(t, path); second == first || stored.Token != second || stored.Rejected {
+		if stored := storedState(t, path); second == first || stored.Token.Raw != second || stored.Rejected {
 			t.Errorf("stored state after the login = %+v, want a new, unmarked token", stored)
 		}
 		assertLogins(t, cloud, 2)
@@ -638,7 +685,7 @@ func TestLoginTokens_BackoffClearsAfterADayOfAcceptedTokens(t *testing.T) {
 		}{{0, 5}, {provenAfter - time.Second, 5}, {time.Second, 0}} {
 			time.Sleep(step.wait)
 			tokens.Accepted(t.Context())
-			if got := storedState(t, path).Login.Failures; got != step.wantFailures {
+			if got := storedState(t, path).Login.Attempts; got != step.wantFailures {
 				t.Errorf("failures %s later = %d, want %d", step.wait, got, step.wantFailures)
 			}
 		}
@@ -789,7 +836,7 @@ func TestLoginTokens_SecondProcessSeesWhatTheFirstStored(t *testing.T) {
 		if got := mustToken(t, second); got != token || got == stale {
 			t.Error("the second process did not take over the new token")
 		}
-		if stored := storedState(t, path); stored.Token != token || stored.Rejected || stored.Login.Failures != 2 {
+		if stored := storedState(t, path); stored.Token.Raw != token || stored.Rejected || stored.Login.Attempts != 2 {
 			t.Errorf("stored state = %+v, want the new token, unmarked, after 2 logins", stored)
 		}
 		assertLogins(t, cloud, 2)
@@ -823,7 +870,7 @@ func TestLoginTokens_UnsentLoginDoesNotCount(t *testing.T) {
 			time.Sleep(unsentWait)
 		}
 		want := loginBudget{NextLoginAfter: started.Add(18 * time.Hour)}
-		if got := storedState(t, path).Login; got.Failures != 0 || !got.NextLoginAfter.Equal(want.NextLoginAfter) ||
+		if got := storedState(t, path).Login; got.Attempts != 0 || !got.NextLoginAfter.Equal(want.NextLoginAfter) ||
 			!got.LastAttempt.IsZero() {
 			t.Errorf("budget after the outage = %+v, want %+v", got, want)
 		}
@@ -883,7 +930,7 @@ func TestLoginTokens_HangingLoginCountsAsOneAttempt(t *testing.T) {
 		}
 		assertUnavailable(t, tokens, messageNotBefore)
 		assertLogins(t, cloud, 1)
-		if got := storedState(t, path).Login.Failures; got != 1 {
+		if got := storedState(t, path).Login.Attempts; got != 1 {
 			t.Errorf("failures = %d, want 1", got)
 		}
 	})

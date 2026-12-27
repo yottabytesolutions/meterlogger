@@ -36,7 +36,7 @@ func clockTrusted(now time.Time) bool {
 // blocks an address that logs in too often, so every attempt is counted, also
 // one that succeeds: a gateway can reject a fresh token.
 type loginBudget struct {
-	Failures       int       `json:"failures"`
+	Attempts       int       `json:"attempts"`
 	LastAttempt    time.Time `json:"lastAttempt,omitzero"`
 	NextLoginAfter time.Time `json:"nextLoginAfter,omitzero"`
 }
@@ -46,8 +46,8 @@ func (b loginBudget) allows(now time.Time) bool {
 }
 
 func (b loginBudget) spend(now time.Time) loginBudget {
-	failures := b.Failures + 1
-	return loginBudget{Failures: failures, LastAttempt: now, NextLoginAfter: now.Add(loginBackoff(failures))}
+	attempts := b.Attempts + 1
+	return loginBudget{Attempts: attempts, LastAttempt: now, NextLoginAfter: now.Add(loginBackoff(attempts))}
 }
 
 func (b loginBudget) notBefore(t time.Time) loginBudget {
@@ -65,7 +65,7 @@ func (b loginBudget) unsent(now time.Time) loginBudget {
 
 // blocked puts the next login off by 6 hours, doubling up to 24.
 func (b loginBudget) blocked() loginBudget {
-	return b.notBefore(b.LastAttempt.Add(blockedBackoff(b.Failures)))
+	return b.notBefore(b.LastAttempt.Add(blockedBackoff(b.Attempts)))
 }
 
 // proven clears the count when the last login has shown to be good. It is
@@ -78,14 +78,14 @@ func (b loginBudget) proven(now time.Time, fromLastLogin, refreshDue bool) login
 		return b
 	}
 	if lasted >= provenAfter || refreshDue {
-		b.Failures = 0
+		b.Attempts = 0
 	}
 	return b
 }
 
 // sane repairs a budget that was stored while the clock was wrong.
 func (b loginBudget) sane(now time.Time) loginBudget {
-	b.Failures = max(b.Failures, 0)
+	b.Attempts = max(b.Attempts, 0)
 	if b.LastAttempt.After(now) {
 		b.LastAttempt = now
 	}
@@ -95,19 +95,19 @@ func (b loginBudget) sane(now time.Time) loginBudget {
 	return b
 }
 
-func loginBackoff(failures int) time.Duration {
-	return doubling(loginBackoffBase, failures)
+func loginBackoff(attempts int) time.Duration {
+	return doubling(loginBackoffBase, attempts)
 }
 
-func blockedBackoff(failures int) time.Duration {
-	return doubling(blockedBackoffBase, failures)
+func blockedBackoff(attempts int) time.Duration {
+	return doubling(blockedBackoffBase, attempts)
 }
 
 // doubling gives base for the first failure and twice the wait for every
 // further one, up to maxLoginBackoff.
-func doubling(base time.Duration, failures int) time.Duration {
+func doubling(base time.Duration, attempts int) time.Duration {
 	backoff := base
-	for range failures - 1 {
+	for range attempts - 1 {
 		if backoff >= maxLoginBackoff {
 			break
 		}
